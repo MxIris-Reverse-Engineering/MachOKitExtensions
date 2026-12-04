@@ -17,6 +17,7 @@
 - 核心经识别器接纳各语言层：语言层为每次扫描建一个会话，核心只在五个时机问它（进入函数、解析不认识的调用目标、调用点、算出地址、读槽），扫完函数时再告诉它一声（`leaveFunction()`），会话产出的引用记到语言层自己的记录协议上，不经核心转手。
 - 源码里不许出现 `objc_` / `swift_` 开头的字符串字面量：运行时的名单属于各自的层，由使用方经 `RuntimeLibraryRules` 交给核心（`SourceScanTests.coreSpellsNoRuntimeSymbolName`）。
 - `IndirectCallEvidence` 只记调用点看得出的事实：载入的位移、arm64e 的鉴别常量、是否混入地址。从哪种表载入（vtable、见证表）是语言的知识，搬来时删掉了从来只写 `.none` 的 `table` 字段。
+- 语言层按镜像读的东西（Objective-C 的节、元数据给的名字）挂在函数表上做附件（`ImageFunctionTableAttachment`），随表一起释放。表强持有附件，所以附件不得强持有表：要经表读取的写成 `unowned`，或把表当参数传进来。MachOSwiftSection 的 `SwiftMetadataNames` 曾经强持有表，两者互相拉住，宿主为控制内存释放的每张函数表都没被回收（2026-12-04 代码库体检第 1 条）。
 - `CoreOnlyScanTests.theCoreScansWithOnlyARecognizerFromTests` 不装任何语言层，只装测试里定义的一个识别器，驱动扫描器扫完 Foundation：所有调进 libobjc 的调用都由这个识别器代为记录，证明扩展点是开放的。
 
 ## 内存与平台

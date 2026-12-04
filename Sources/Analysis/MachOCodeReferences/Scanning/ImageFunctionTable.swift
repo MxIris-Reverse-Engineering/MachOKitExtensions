@@ -320,6 +320,12 @@ import OSToolbox
 }
 
 /// What a language layer keeps per image on its function table.
+///
+/// The table holds its attachments, so an attachment must not hold the table:
+/// the two would keep each other alive, and a table a host releases
+/// (`CodeImageSet.releaseFunctionTables(exceptForImagesAt:)`) would never be
+/// freed. One that reads through the table later keeps it `unowned` — it
+/// cannot outlive the table that holds it — or takes it as an argument.
 @_spi(Internals) public protocol ImageFunctionTableAttachment: AnyObject, Sendable {
     /// The memory it takes; see `ApproximateSize`.
     var approximateByteCount: Int { get }
