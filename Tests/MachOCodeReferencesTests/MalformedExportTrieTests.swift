@@ -23,4 +23,30 @@ struct MalformedExportTrieTests {
             guard let entries, entries.isEmpty else { exit(EXIT_FAILURE) }
         }
     }
+
+    /// All 255 edges of the root lead back to the root, in a trie a megabyte
+    /// long. The walk was bounded only by how many nodes it took, and each
+    /// node it took gave it 255 more — a quarter of a billion pending nodes,
+    /// with a name growing one label longer at every step. A node is now
+    /// taken once: a well-formed trie reaches each node by one edge. In a
+    /// child process, with a watchdog, so that a hang fails the test instead
+    /// of stalling the run.
+    @Test func edgesBackToANodeAlreadyTakenAreNotFollowed() async {
+        await #expect(processExitsWith: .success) {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(10)) {
+                exit(3)
+            }
+            // No terminal; 255 children, each labelled "a" and at offset 0.
+            var trie: [UInt8] = [0x00, 0xFF]
+            for _ in 0 ..< 255 {
+                trie += [0x61, 0x00, 0x00]
+            }
+            trie += [UInt8](repeating: 0, count: 1 << 20)
+            let entries = trie.withUnsafeBufferPointer { buffer -> [RenamedReexportIndex.TrieEntry]? in
+                guard let base = buffer.baseAddress else { return nil }
+                return RenamedReexportIndex.renamedReexports(inTrieAt: base, size: buffer.count)
+            }
+            guard let entries, entries.isEmpty else { exit(EXIT_FAILURE) }
+        }
+    }
 }
