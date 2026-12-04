@@ -90,5 +90,28 @@ struct FileMappingTests {
         }
     }
 
+    /// A read before the start of a dyld cache — an offset below zero, which
+    /// a malformed relative pointer gives — throws, as one before the start of
+    /// a standalone file does. It used to convert the offset to an unsigned
+    /// one first and trap there. In a child process: before the fix it
+    /// crashed.
+    @Test(.enabled(if: FullDyldCache.cachedHost != nil))
+    func aReadBeforeTheStartOfACacheThrows() async {
+        await #expect(processExitsWith: .success) {
+            exit(FileMappingTests.readBeforeTheStartOfACacheThrows() ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+    }
+
+    static func readBeforeTheStartOfACacheThrows() -> Bool {
+        guard let image = FullDyldCache.cachedHost?.machOFiles().first(where: { $0.imagePath.hasSuffix("/libobjc.A.dylib") }) else {
+            return false
+        }
+        do {
+            let _: UInt64 = try image.readElement(offset: -8)
+            return false
+        } catch {
+            return true
+        }
+    }
 }
 #endif
