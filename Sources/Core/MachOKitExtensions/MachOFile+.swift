@@ -58,7 +58,10 @@ extension MachOFile {
     // A resolved slot is remembered in the file's cache storage, which grows
     // in place and is safe to share between threads.
     public func resolveRebase(fileOffset: Int) -> UInt64? {
-        let offset: UInt64 = numericCast(fileOffset)
+        // An offset below zero holds no fixup; checked before the unsigned
+        // conversion, which traps on it.
+        guard fileOffset >= 0 else { return nil }
+        let offset = UInt64(fileOffset)
         let cached = self.cached
 
         if let memoized = cached.storage.memoizedEntry(in: \.resolvedRebaseTargetsByFileOffset, for: fileOffset) {
@@ -104,9 +107,9 @@ extension MachOFile {
     // A resolved slot is remembered in the file's cache storage, which grows
     // in place and is safe to share between threads.
     public func resolveBind(fileOffset: Int) -> String? {
-        guard !isLoadedFromDyldCache else { return nil }
+        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return nil }
 
-        let offset: UInt64 = numericCast(fileOffset)
+        let offset = UInt64(fileOffset)
         let cached = self.cached
 
         if let memoized = cached.storage.memoizedEntry(in: \.resolvedBindSymbolNamesByFileOffset, for: offset) {
@@ -145,9 +148,9 @@ extension MachOFile {
     ///   answers in — or `nil` when the slot holds no bind, binds into another
     ///   image, or names a symbol this image does not export.
     public func resolveSelfBind(fileOffset: Int) -> UInt64? {
-        guard !isLoadedFromDyldCache else { return nil }
+        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return nil }
 
-        let offset: UInt64 = numericCast(fileOffset)
+        let offset = UInt64(fileOffset)
         let symbolName: String
         let addend: Int
         let cached = self.cached
@@ -302,15 +305,15 @@ extension MachOFile {
     // - Returns: A `Bool` indicating whether the specified offset represents a bind operation.
 
     public func isBind(fileOffset: Int) -> Bool {
-        guard !isLoadedFromDyldCache else { return false }
-        let offset: UInt64 = numericCast(fileOffset)
-        return isBind(numericCast(offset))
+        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return false }
+        return isBind(fileOffset)
     }
 
     public func isBind(_ offset: Int) -> Bool {
         // Same source split as `resolveBind(fileOffset:)`: chained fixups
         // when present, else the LC_DYLD_INFO(_ONLY) opcode-stream index —
         // the two public APIs must answer identically for the same slot.
+        guard offset >= 0 else { return false }
         let cached = self.cached
         if cached.dyldChainedFixups != nil {
             return cached.resolveBind(at: numericCast(offset)) != nil
