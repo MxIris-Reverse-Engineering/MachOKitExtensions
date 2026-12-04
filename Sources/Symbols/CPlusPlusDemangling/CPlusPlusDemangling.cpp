@@ -141,8 +141,9 @@ public:
 
 using Demangler = ManglingParser<DefaultAllocator>;
 
-/// The deepest a walk over types goes. A forward template reference can make
-/// the AST cyclic; real names stay far shallower.
+/// The deepest a walk over types goes; real names stay far shallower. A
+/// forward template reference can make the AST cyclic, and the walk cuts a
+/// cycle where it closes (`forEachNamedType`); this limit is the backstop.
 constexpr int maximumTypeDepth = 64;
 
 std::string printedText(const Node *node) {
@@ -618,9 +619,32 @@ struct CPlusPlusDemangler {
     /// argument lists use.
     template <typename Body>
     void forEachNamedType(const Node *node, int depth, Body &body) {
-        if (node == nullptr || depth > maximumTypeDepth) {
+        std::unordered_set<const Node *> nodesOnPath;
+        forEachNamedType(node, depth, body, nodesOnPath);
+    }
+
+    /// Takes `node` off the walk's current path when the walk leaves it.
+    struct WalkPathEntry {
+        std::unordered_set<const Node *> &nodesOnPath;
+        const Node *node;
+
+        ~WalkPathEntry() {
+            nodesOnPath.erase(node);
+        }
+    };
+
+    /// The walk itself. `nodesOnPath` holds the nodes between the root and
+    /// `node`. A node met again on its own path is a cycle a forward template
+    /// reference closed, and the walk turns back there: in an acyclic tree no
+    /// node is its own ancestor. The depth limit alone let a name whose types
+    /// loop back on themselves several ways at once branch on every turn
+    /// until the limit, which for `__ZcvT_IPFS_S_S_EEv` is about 3^21 nodes.
+    template <typename Body>
+    void forEachNamedType(const Node *node, int depth, Body &body, std::unordered_set<const Node *> &nodesOnPath) {
+        if (node == nullptr || depth > maximumTypeDepth || !nodesOnPath.insert(node).second) {
             return;
         }
+        WalkPathEntry pathEntry{nodesOnPath, node};
         if (isNamedType(node)) {
             ScopePath path;
             appendPath(node, nullptr, path);
@@ -633,7 +657,7 @@ struct CPlusPlusDemangler {
             }
             body(node, std::move(path));
             for (const Node *argumentList : argumentLists) {
-                forEachNamedType(argumentList, depth + 1, body);
+                forEachNamedType(argumentList, depth + 1, body, nodesOnPath);
             }
             return;
         }
@@ -641,7 +665,7 @@ struct CPlusPlusDemangler {
             return;
         }
         for (const Node *child : childrenOf(node)) {
-            forEachNamedType(child, depth + 1, body);
+            forEachNamedType(child, depth + 1, body, nodesOnPath);
         }
     }
 
