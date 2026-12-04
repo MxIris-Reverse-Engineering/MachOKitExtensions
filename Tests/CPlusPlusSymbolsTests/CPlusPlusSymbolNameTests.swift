@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import CPlusPlusSymbols
 
@@ -232,5 +233,48 @@ struct CPlusPlusSymbolNameTests {
     @Test(arguments: ["__Zgarbage", "_malloc", "$s7SwiftUI4TextVMn", ""])
     func unparsableNameGivesNil(mangledName: String) {
         #expect(CPlusPlusSymbolName(mangledName: mangledName) == nil)
+    }
+
+    /// A forward template reference can resolve to a type that contains it. In
+    /// `__ZcvT_IPFS_S_S_EEv` each `S_` names the conversion's `T_`, which
+    /// resolves to the function pointer type the `S_`s sit in, so the type
+    /// tree loops back on itself three ways at every turn. A walk that stopped
+    /// only at a depth limit visited about 3^21 nodes and never finished; the
+    /// name is twenty bytes, and any symbol table can carry it. In a child
+    /// process, with a watchdog, so that a hang fails the test instead of
+    /// stalling the run.
+    @Test func typeReferencesOfANameWhoseTypesLoopBackOnThemselvesAreFound() async {
+        await #expect(processExitsWith: .success) {
+            CPlusPlusSymbolNameTests.exitAfterTakingApartANameWhoseTypesLoopBackOnThemselves()
+        }
+    }
+
+    /// `__ZN` + `1a` × 100,000 + `E`: a name nested a hundred thousand scopes
+    /// deep, 200 KB, well within the 4 MB a symbol table name may take. The
+    /// demangler parses a nested name in a loop, but printing it and taking
+    /// its scope path apart recurse once per scope, and ran out of stack — on
+    /// an 8 MB stack as on Swift Testing's 512 KB one. Such a name is turned
+    /// away as unparsable. In a child process: before the fix it crashed.
+    @Test func aNameNestedDeeperThanItCanBeTakenApartIsTurnedAway() async {
+        await #expect(processExitsWith: .success) {
+            let mangledName = "__ZN" + String(repeating: "1a", count: 100_000) + "E"
+            exit(CPlusPlusSymbolName(mangledName: mangledName) == nil ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+    }
+
+    /// The exit code the watchdog ends a child process with: the walk did not
+    /// finish within ``watchdogInterval``.
+    private static let watchdogExitCode: Int32 = 3
+
+    private static let watchdogInterval: DispatchTimeInterval = .seconds(10)
+
+    private static func exitAfterTakingApartANameWhoseTypesLoopBackOnThemselves() -> Never {
+        DispatchQueue.global().asyncAfter(deadline: .now() + watchdogInterval) {
+            exit(watchdogExitCode)
+        }
+        guard let name = CPlusPlusSymbolName(mangledName: "__ZcvT_IPFS_S_S_EEv") else {
+            exit(EXIT_FAILURE)
+        }
+        exit(name.baseName.isEmpty ? EXIT_FAILURE : EXIT_SUCCESS)
     }
 }
