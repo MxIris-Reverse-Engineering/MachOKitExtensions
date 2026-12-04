@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -145,6 +146,14 @@ using Demangler = ManglingParser<DefaultAllocator>;
 /// forward template reference can make the AST cyclic, and the walk cuts a
 /// cycle where it closes (`forEachNamedType`); this limit is the backstop.
 constexpr int maximumTypeDepth = 64;
+
+/// The tallest a name's tree may be for this file to take it apart. The
+/// parser reads a nested name in a loop, but printing a name and taking its
+/// scope path apart recurse once per level, so a crafted name a few hundred
+/// kilobytes long — a hundred thousand nested scopes — ran out of stack. A
+/// taller tree is turned away as unparsable. Real names stay far below this:
+/// a level is a scope, a template argument list, a pointer, and the like.
+constexpr size_t maximumTreeHeight = 512;
 
 std::string printedText(const Node *node) {
     OutputBuffer buffer;
@@ -614,6 +623,46 @@ struct CPlusPlusDemangler {
         return children;
     }
 
+    /// Whether the tree under `root` is at most `maximumTreeHeight` tall,
+    /// measured without recursing: the point is to turn a tree away before
+    /// anything recursive walks it. A node the tree shares is measured once.
+    /// A forward template reference counts as a leaf, which keeps the
+    /// measure finite where its `Ref` closes a cycle.
+    static bool isShallowEnough(const Node *root) {
+        std::unordered_map<const Node *, size_t> heightByNode;
+        // A node, and whether its children are measured already.
+        std::vector<std::pair<const Node *, bool>> pending{{root, false}};
+        while (!pending.empty()) {
+            auto [node, childrenAreMeasured] = pending.back();
+            pending.pop_back();
+            if (heightByNode.count(node) != 0) {
+                continue;
+            }
+            std::vector<const Node *> children;
+            if (node->getKind() != Node::KForwardTemplateReference) {
+                children = childrenOf(node);
+            }
+            if (!childrenAreMeasured) {
+                pending.emplace_back(node, true);
+                for (const Node *child : children) {
+                    if (heightByNode.count(child) == 0) {
+                        pending.emplace_back(child, false);
+                    }
+                }
+                continue;
+            }
+            size_t height = 1;
+            for (const Node *child : children) {
+                height = std::max(height, heightByNode[child] + 1);
+            }
+            if (height > maximumTreeHeight) {
+                return false;
+            }
+            heightByNode[node] = height;
+        }
+        return true;
+    }
+
     /// Calls `body` with every named type `node` uses as a type and the
     /// type's scope path (never empty): a template before the types its
     /// argument lists use.
@@ -987,7 +1036,7 @@ bool CPlusPlusDemanglerParse(CPlusPlusDemangler *demangler, const char *mangledN
     demangler->input.assign(mangledName, length);
     demangler->parser.reset(demangler->input.data(), demangler->input.data() + demangler->input.size());
     const Node *root = demangler->parser.parse();
-    if (root == nullptr) {
+    if (root == nullptr || !CPlusPlusDemangler::isShallowEnough(root)) {
         return false;
     }
     demangler->root = root;

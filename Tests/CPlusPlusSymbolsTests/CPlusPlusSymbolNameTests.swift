@@ -249,6 +249,19 @@ struct CPlusPlusSymbolNameTests {
         }
     }
 
+    /// `__ZN` + `1a` × 100,000 + `E`: a name nested a hundred thousand scopes
+    /// deep, 200 KB, well within the 4 MB a symbol table name may take. The
+    /// demangler parses a nested name in a loop, but printing it and taking
+    /// its scope path apart recurse once per scope, and ran out of stack — on
+    /// an 8 MB stack as on Swift Testing's 512 KB one. Such a name is turned
+    /// away as unparsable. In a child process: before the fix it crashed.
+    @Test func aNameNestedDeeperThanItCanBeTakenApartIsTurnedAway() async {
+        await #expect(processExitsWith: .success) {
+            let mangledName = "__ZN" + String(repeating: "1a", count: 100_000) + "E"
+            exit(CPlusPlusSymbolName(mangledName: mangledName) == nil ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+    }
+
     /// The exit code the watchdog ends a child process with: the walk did not
     /// finish within ``watchdogInterval``.
     private static let watchdogExitCode: Int32 = 3
