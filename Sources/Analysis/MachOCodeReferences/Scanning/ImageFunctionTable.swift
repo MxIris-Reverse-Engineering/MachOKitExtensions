@@ -91,6 +91,17 @@ import OSToolbox
         var cStringSectionRanges: [Range<UInt64>] = []
         var constantStringSectionRanges: [Range<UInt64>] = []
 
+        // Where each segment lies, so that a section can be checked against
+        // the segment that holds it.
+        var segmentRangesByName: [String: Range<UInt64>] = [:]
+        for segment in image.reader.segments64 {
+            let segmentStart = UInt64(segment.layout.vmaddr)
+            let (segmentEnd, overflows) = segmentStart.addingReportingOverflow(UInt64(segment.layout.vmsize))
+            if !overflows {
+                segmentRangesByName[segment.segmentName] = segmentStart ..< segmentEnd
+            }
+        }
+
         var ordinal = 0
         var sections: [Section64] = []
         for section in image.reader.sections64 {
@@ -103,7 +114,12 @@ import OSToolbox
                 textStart = sectionRange.lowerBound
                 textEnd = sectionRange.upperBound
                 textSectionOrdinal = ordinal
-            } else if section.flags.type == .symbol_stubs, !sectionRange.isEmpty, section.layout.reserved2 >= 4 {
+            } else if section.flags.type == .symbol_stubs, !sectionRange.isEmpty, section.layout.reserved2 >= 4,
+                      // A malformed size reaching past the section's segment
+                      // would have the stubs counted from it alone: a
+                      // terabyte's worth, each decoded and filed.
+                      let segmentRange = segmentRangesByName[section.segmentName],
+                      segmentRange.lowerBound <= sectionRange.lowerBound, sectionRange.upperBound <= segmentRange.upperBound {
                 symbolStubRanges.append(sectionRange)
                 // `reserved2` is the size of a stub, `reserved1` the index of
                 // the first stub's entry in the indirect symbol table.
