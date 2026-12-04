@@ -29,6 +29,7 @@
 | | `HostSlice` | 挑本进程 CPU 的 slice |
 | | `ProcessImages` | 按地址或路径找进程里的镜像；cache 里的文件与进程里同一镜像成对返回 |
 | | `FixtureCompiler` | 测试运行时经 `xcrun` 把 C、C++、Swift 源码编成动态库或可执行文件，可以一次编多个源文件（只在 macOS） |
+| | `CompiledFixtureCopies` | 现编产物的改写副本：去掉本地符号的副本、改写过字节的副本（造编译器产不出的畸形二进制），每份换一个新 `LC_UUID`（只在 macOS） |
 | | `ForwardingReader` | 只转发、不加逻辑的包装读取器，`DeclaredWrapper` 时遵循 `MachOReaderWrapper` |
 | | `TestActor`、`ProcessMemory`、`Printing` | 测试用的全局 actor、进程内存读数、`.print()` |
 | `MachOTestingSupport` | `ExclusiveImageAccess` | 跨 suite、跨测试 target 按镜像互斥的 trait |
@@ -72,7 +73,8 @@
 - **去掉本地符号**：用链接参数 `-Wl,-x`，效果与原来的 `strip -x` 相同，隐藏可见性的符号不进符号表。
 - Swift 库用 `swiftc -emit-library -module-name <名字>`，只有一个文件、没有 `main` 时加 `-parse-as-library`；Swift 可执行文件用 `swiftc -emit-executable`，顶层代码就是入口。
 - 架构、优化级别、部署目标都由参数给（`-arch x86_64`、`-O`、`-target arm64-apple-macos14`），编译器不另加。
-- 链接后还要改写字节、重新签名再加载的用法（MachOSwiftSection 交叉引用测试的 `CompiledFixture.load` 的 `rewrite`）不在这里：产物是共用的缓存，改写要先复制一份。
+- **改写副本（`CompiledFixtureCopies`）**：产物是共用的缓存，改写要先复制一份。`patchedCopy(of:patch:)` 把产物复制进自己的临时目录，交给 `patch` 改字节（同时给一个改写前读出的 `MachOFile`，好找各个结构的文件偏移），`strippedCopy(of:)` 复制后跑 `strip -x`；`write(_:at:in:)` 按小端写 32 位或 64 位的值。每份副本换一个新的 `LC_UUID`：按镜像的缓存按 UUID 认文件，副本与原库同 UUID 时，并行的测试会串用对方建好的索引。改写过代码的副本要重新签名才能加载，这里只管当文件读。它原在 MachOSwiftSection 的 `SwiftSectionFixtureSupport`，2026-12-04 搬来，好让本包的测试也能造畸形二进制（代码库体检那批修复）。
+- 链接后还要改写字节、重新签名再加载的用法（MachOSwiftSection 交叉引用测试的 `CompiledFixture.load` 的 `rewrite`）仍在那边。
 - 只在 macOS 上编译（依赖 `Process` 与 `xcrun`）。
 
 ## 按镜像互斥（`ExclusiveImageAccess`）

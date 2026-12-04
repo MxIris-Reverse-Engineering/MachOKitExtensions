@@ -117,6 +117,8 @@ import MachOKitExtensions
     /// `LC_SYMTAB`'s symbols, and the strings their names index.
     @_spi(Internals) public let symbols: UnsafeBufferPointer<nlist_64>
     private let strings: UnsafePointer<CChar>?
+    /// How many bytes `strings` holds: a name index past it names nothing.
+    private let stringTableSize: Int
     /// `LC_DYSYMTAB`'s indirect symbol table: for each stub and lazy or
     /// non-lazy pointer, the index of the symbol it stands for.
     @_spi(Internals) public let indirectSymbols: UnsafeBufferPointer<UInt32>
@@ -179,9 +181,11 @@ import MachOKitExtensions
         if let symbolTable {
             symbols = table(of: nlist_64.self, atOffset: symbolTable.symoff, count: Int(symbolTable.nsyms))
             strings = bytes(atOffset: symbolTable.stroff, size: Int(symbolTable.strsize))?.baseAddress?.assumingMemoryBound(to: CChar.self)
+            stringTableSize = strings == nil ? 0 : Int(symbolTable.strsize)
         } else {
             symbols = UnsafeBufferPointer(start: nil, count: 0)
             strings = nil
+            stringTableSize = 0
         }
         if let dynamicSymbolTable {
             indirectSymbols = table(of: UInt32.self, atOffset: dynamicSymbolTable.indirectsymoff, count: Int(dynamicSymbolTable.nindirectsyms))
@@ -209,9 +213,12 @@ import MachOKitExtensions
     }
 
     /// The name of the symbol at `index` in ``symbols``; `nil` when the image
-    /// has no string table.
+    /// has no string table, or when the symbol's name index lies past its end
+    /// — a malformed symbol table, whose index would read outside the file.
     @_spi(Internals) public func name(ofSymbolAt index: Int) -> UnsafePointer<CChar>? {
-        strings.map { $0.advanced(by: Int(symbols[index].n_un.n_strx)) }
+        let nameIndex = Int(symbols[index].n_un.n_strx)
+        guard nameIndex < stringTableSize else { return nil }
+        return strings.map { $0.advanced(by: nameIndex) }
     }
 
     /// Whether the symbol is defined in a section and is no debugging entry.
