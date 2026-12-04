@@ -292,10 +292,17 @@ import OSToolbox
     /// A function start usually lies in `__text`, read from the section's
     /// bytes. Not always: some images' symbol tables put a start of `__text`
     /// below the section's own start, and such a function is read where it
-    /// lies, as the scan always did.
+    /// lies, as the scan always did — but only within one of the image's
+    /// segments. The symbol table can claim a start anywhere, and dyld does
+    /// not check it: in this process a start nothing maps was read through a
+    /// bare pointer and crashed the process.
     @_spi(Internals) public func instructionPointer(at address: UInt64, count: Int) -> UnsafePointer<UInt32>? {
         if let instructions, address >= textStart, address &+ UInt64(count) &* 4 <= textEnd {
             return instructions.advanced(by: Int((address - textStart) / 4))
+        }
+        let length = UInt64(count) &* 4
+        guard segmentRanges.contains(where: { address >= $0.lowerBound && address <= $0.upperBound && $0.upperBound - address >= length }) else {
+            return nil
         }
         return memory.typedPointer(to: UInt32.self, at: runtimeAddress(ofUnslid: address), length: count &* 4)
     }
