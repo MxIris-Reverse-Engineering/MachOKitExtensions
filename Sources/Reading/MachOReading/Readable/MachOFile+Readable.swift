@@ -146,7 +146,12 @@ extension MachOFile {
         atOffset offset: Int,
         _ body: (UnsafeRawBufferPointer, Int) throws -> Result
     ) throws -> Result {
-        if isLoadedFromDyldCache, let (cache, fileOffset) = cacheAndFileOffset(fromStart: offset.cast()) {
+        // An offset below zero lies before the start of the cache. Checked
+        // before the conversion to an unsigned offset, which traps on it.
+        if isLoadedFromDyldCache, offset < 0 {
+            throw FileIOError.offsetOutOfBounds
+        }
+        if isLoadedFromDyldCache, let (cache, fileOffset) = cacheAndFileOffset(fromStart: UInt64(offset)) {
             // The cache file's bytes are valid while a value sharing its
             // handle lives; this one may be the only such value.
             return try withExtendedLifetime(cache) {

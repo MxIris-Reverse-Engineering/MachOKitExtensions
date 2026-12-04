@@ -79,9 +79,12 @@ import MachOKit
         // A node still to visit, with how long its parent's name is and the
         // edge label that leads to it.
         var pending: [(offset: Int, parentNameLength: Int, labelStart: Int, labelLength: Int)] = [(0, 0, 0, 0)]
-        // A well-formed trie has fewer nodes than bytes; a malformed one may
-        // loop.
+        // A well-formed trie has fewer nodes than bytes, and reaches each by
+        // one edge; a malformed one may loop. A node is taken once: an edge
+        // back to one already taken is not followed, which keeps an edge
+        // list leading back to its own node from multiplying the walk.
         var remainingNodes = size
+        var takenNodeOffsets: Set<Int> = [0]
         while let node = pending.popLast(), remainingNodes > 0 {
             remainingNodes -= 1
             name.removeLast(name.count - node.parentNameLength)
@@ -112,6 +115,7 @@ import MachOKit
                 let labelLength = cursor - labelStart
                 cursor += 1
                 guard let childOffset = readULEB128(base, size: size, at: &cursor), childOffset < UInt64(size) else { break }
+                guard takenNodeOffsets.insert(Int(childOffset)).inserted else { continue }
                 pending.append((Int(childOffset), name.count, labelStart, labelLength))
             }
         }

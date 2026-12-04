@@ -30,7 +30,7 @@
 
 ## 读文件：直接用 MachOKit 打开文件时做的映射
 
-`MachOFile` 的每次读取都从 MachOKit 打开文件时映射好的字节里取（MachOKit fork 0.55.102 起的 `@_spi(Support) fileBytes`，同一次打开得到的所有实例共用一份），按偏移 `loadUnaligned`，数组一次拷进结果。这一层不再自己映射文件，也不占自己的文件描述符；映射在打开时就已建好，读取不会因为映射失败而失败。读到文件之外抛 `FileIOError.offsetOutOfBounds`，负偏移同样抛错而不是崩溃。
+`MachOFile` 的每次读取都从 MachOKit 打开文件时映射好的字节里取（MachOKit fork 0.55.102 起的 `@_spi(Support) fileBytes`，同一次打开得到的所有实例共用一份），按偏移 `loadUnaligned`，数组一次拷进结果。这一层不再自己映射文件，也不占自己的文件描述符；映射在打开时就已建好，读取不会因为映射失败而失败。读到文件之外抛 `FileIOError.offsetOutOfBounds`，负偏移同样抛错而不是崩溃——dyld shared cache 里的文件也一样：负偏移落在 cache 起点之前，在转成无符号偏移之前就判掉（之前那一步会 trap，2026-12-04 代码库体检第 9 条）。
 
 从 dyld cache 里读出的镜像（`isLoadedFromDyldCache`）先问偏移落在哪个 cache 文件里（MachOKitExtensions 模块的 `cacheAndFileOffset(fromStart:)`），独立文件不问：MachOKit 以前会把独立文件的路径当成 dyld cache 再打开一遍，读一个元素就映射一次整个文件。
 

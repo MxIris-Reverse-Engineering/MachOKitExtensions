@@ -156,14 +156,20 @@ extension MachOImage: MachORepresentableWithCache, @unchecked @retroactive Senda
 }
 
 extension MachORepresentableWithCache {
+    /// The unslid address `offset` stands for. Every offset has one: an
+    /// offset below zero — which a relative pointer reaching before the image
+    /// gives in a malformed binary — lies that far before the image's start,
+    /// and the sum wraps as the address space does. It used to convert the
+    /// offset or the sum to an unsigned value first and trap
+    /// (MachOSwiftSection review adjudication A50).
     public func address(forOffset offset: Int) -> UInt64 {
+        let unsignedOffset = UInt64(bitPattern: Int64(offset))
         if let machOImage = asMachOImage, let cache = machOImage.cache, let slide = cache.slide {
-            let startOffset = Int(bitPattern: machOImage.ptr) - slide
-            return .init(startOffset + offset)
+            return UInt64(UInt(bitPattern: machOImage.ptr)) &- UInt64(bitPattern: Int64(slide)) &+ unsignedOffset
         } else if let cache {
-            return .init(cache.mainCacheHeader.sharedRegionStart.cast() + offset)
+            return cache.mainCacheHeader.sharedRegionStart &+ unsignedOffset
         } else {
-            return UInt64((loadCommands.text64?.virtualMemoryAddress ?? loadCommands.text?.virtualMemoryAddress) ?? 0) + UInt64(offset)
+            return UInt64((loadCommands.text64?.virtualMemoryAddress ?? loadCommands.text?.virtualMemoryAddress) ?? 0) &+ unsignedOffset
         }
     }
 
