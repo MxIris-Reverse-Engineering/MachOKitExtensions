@@ -123,13 +123,14 @@ import MachOKitExtensions
                 }
             }
             for mapping in mappings {
-                let fileOffset = Int(mapping.fileOffset)
-                let size = min(Int(mapping.size), fileBytes.count - fileOffset)
-                guard fileOffset >= 0, size > 0 else { continue }
-                let start = UInt(mapping.address)
+                // Offsets and sizes past what an `Int` holds lie outside the
+                // file; converted as they stood, they trapped.
+                guard let fileOffset = Int(exactly: mapping.fileOffset), fileOffset <= fileBytes.count else { continue }
+                let size = Int(min(mapping.size, UInt64(fileBytes.count - fileOffset)))
+                guard size > 0, let range = checkedAddressRange(startingAt: UInt(mapping.address), size: UInt(size)) else { continue }
                 regions.append(Region(
-                    start: start,
-                    end: start + UInt(size),
+                    start: range.lowerBound,
+                    end: range.upperBound,
                     bytes: base + fileOffset,
                     fileIndex: -1,
                     decodesVersion5: mapping.decodesVersion5,
@@ -160,11 +161,16 @@ import MachOKitExtensions
                 if segment.segmentName == "__TEXT" { textAddress = UInt64(segment.layout.vmaddr) }
                 // Only what the file holds can be read; the zero-filled rest
                 // of a segment cannot.
-                let fileOffset = sliceStart + Int(segment.layout.fileoff)
-                let size = min(Int(segment.layout.filesize), fileBytes.count - fileOffset)
-                guard fileOffset >= 0, size > 0 else { continue }
+                // Offsets and sizes past what an `Int` holds lie outside the
+                // file; converted as they stood, they trapped.
+                guard let segmentFileOffset = Int(exactly: segment.layout.fileoff),
+                      case (let fileOffset, false) = sliceStart.addingReportingOverflow(segmentFileOffset),
+                      fileOffset >= 0, fileOffset <= fileBytes.count
+                else { continue }
+                let size = Int(min(UInt64(segment.layout.filesize), UInt64(fileBytes.count - fileOffset)))
                 let start = UInt(bitPattern: Int(bitPattern: UInt(segment.layout.vmaddr)) &+ slide)
-                regions.append(Region(start: start, end: start + UInt(size), bytes: base + fileOffset, fileIndex: fileIndex, decodesVersion5: false, fallbackSubcacheIndex: -1, fallbackFileOffset: 0))
+                guard size > 0, let range = checkedAddressRange(startingAt: start, size: UInt(size)) else { continue }
+                regions.append(Region(start: range.lowerBound, end: range.upperBound, bytes: base + fileOffset, fileIndex: fileIndex, decodesVersion5: false, fallbackSubcacheIndex: -1, fallbackFileOffset: 0))
             }
             guard let textAddress else { continue }
             for symbol in file.exportedSymbols {

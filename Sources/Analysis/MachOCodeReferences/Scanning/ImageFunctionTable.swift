@@ -108,7 +108,9 @@ import OSToolbox
             sections.append(section)
             ordinal += 1
             let sectionStart = UInt64(section.address)
-            let sectionRange = sectionStart ..< sectionStart + UInt64(section.size)
+            // A section whose end would pass 2^64 is malformed and counts as
+            // empty; its ordinal still counts.
+            let sectionRange = checkedAddressRange(startingAt: sectionStart, size: UInt64(section.size)) ?? sectionStart ..< sectionStart
             let sectionName = section.sectionName
             if section.segmentName == "__TEXT", sectionName == "__text" {
                 textStart = sectionRange.lowerBound
@@ -170,7 +172,7 @@ import OSToolbox
         var dataSegmentRanges: [Range<UInt64>] = []
         var segmentRanges: [Range<UInt64>] = []
         for segment in image.reader.segments64 where segment.layout.vmsize > 0 && segment.segmentName != "__PAGEZERO" {
-            let range = UInt64(segment.layout.vmaddr) ..< UInt64(segment.layout.vmaddr) + UInt64(segment.layout.vmsize)
+            guard let range = checkedAddressRange(startingAt: UInt64(segment.layout.vmaddr), size: UInt64(segment.layout.vmsize)) else { continue }
             segmentRanges.append(range)
             if segment.segmentName != "__TEXT", segment.segmentName != "__LINKEDIT" { dataSegmentRanges.append(range) }
         }
@@ -239,8 +241,10 @@ import OSToolbox
 
         var dataInCodeRanges: [Range<UInt64>] = []
         for entry in linkEdit.dataInCode {
-            let start = headerAddress + UInt64(entry.offset)
-            dataInCodeRanges.append(start ..< start + UInt64(entry.length))
+            guard case (let start, false) = headerAddress.addingReportingOverflow(UInt64(entry.offset)),
+                  let range = checkedAddressRange(startingAt: start, size: UInt64(entry.length))
+            else { continue }
+            dataInCodeRanges.append(range)
         }
         dataInCodeRanges.sort { $0.lowerBound < $1.lowerBound }
         self.dataInCodeRanges = dataInCodeRanges

@@ -160,8 +160,7 @@ import OSToolbox
         var mappedRanges: [Range<UInt>] = []
         for subcache in cache.allCaches {
             for mapping in subcache.mappingInfos ?? [] {
-                let start = UInt(mapping.layout.address)
-                let range = start ..< start + UInt(mapping.layout.size)
+                guard let range = checkedAddressRange(startingAt: UInt(mapping.layout.address), size: UInt(mapping.layout.size)) else { continue }
                 mappedRanges.append(range)
                 if mapping.maxProtection.contains(.execute) { executableRanges.append(range) }
             }
@@ -191,9 +190,11 @@ import OSToolbox
         var placements: [(file: MachOFile, slide: Int)] = []
         var occupiedRanges: [Range<UInt64>] = []
         for file in files {
-            let segments = file.segments64.filter { $0.layout.vmsize > 0 && $0.segmentName != "__PAGEZERO" }
-            guard let lowest = segments.map({ UInt64($0.layout.vmaddr) }).min(),
-                  let highest = segments.map({ UInt64($0.layout.vmaddr) &+ UInt64($0.layout.vmsize) }).max()
+            let segmentRanges = file.segments64
+                .filter { $0.layout.vmsize > 0 && $0.segmentName != "__PAGEZERO" }
+                .compactMap { checkedAddressRange(startingAt: UInt64($0.layout.vmaddr), size: UInt64($0.layout.vmsize)) }
+            guard let lowest = segmentRanges.map(\.lowerBound).min(),
+                  let highest = segmentRanges.map(\.upperBound).max()
             else {
                 placements.append((file, 0))
                 continue
@@ -242,17 +243,17 @@ import OSToolbox
             if let installName = image.installName { indicesByInstallName[installName, default: []].append(imageIndex) }
             let segments = Array(image.reader.segments64)
             guard let text = segments.first(where: { $0.segmentName == "__TEXT" }) else { continue }
-            let start = image.runtimeAddress(ofUnslid: UInt64(text.layout.vmaddr))
-            textRanges.append(ImageAddressRange(start: start, end: start + UInt(text.layout.vmsize), imageIndex: imageIndex))
+            guard let textRange = checkedAddressRange(startingAt: image.runtimeAddress(ofUnslid: UInt64(text.layout.vmaddr)), size: UInt(text.layout.vmsize)) else { continue }
+            textRanges.append(ImageAddressRange(start: textRange.lowerBound, end: textRange.upperBound, imageIndex: imageIndex))
             for segment in segments where segment.layout.vmsize > 0 && !["__TEXT", "__LINKEDIT", "__PAGEZERO"].contains(segment.segmentName) {
-                let segmentStart = image.runtimeAddress(ofUnslid: UInt64(segment.layout.vmaddr))
-                dataRanges.append(ImageAddressRange(start: segmentStart, end: segmentStart + UInt(segment.layout.vmsize), imageIndex: imageIndex))
+                guard let segmentRange = checkedAddressRange(startingAt: image.runtimeAddress(ofUnslid: UInt64(segment.layout.vmaddr)), size: UInt(segment.layout.vmsize)) else { continue }
+                dataRanges.append(ImageAddressRange(start: segmentRange.lowerBound, end: segmentRange.upperBound, imageIndex: imageIndex))
             }
             if !image.isInSharedCache {
-                executableRanges.append(start ..< start + UInt(text.layout.vmsize))
+                executableRanges.append(textRange)
                 for segment in segments where segment.layout.vmsize > 0 && segment.segmentName != "__PAGEZERO" {
-                    let segmentStart = image.runtimeAddress(ofUnslid: UInt64(segment.layout.vmaddr))
-                    mappedRanges.append(segmentStart ..< segmentStart + UInt(segment.layout.vmsize))
+                    guard let segmentRange = checkedAddressRange(startingAt: image.runtimeAddress(ofUnslid: UInt64(segment.layout.vmaddr)), size: UInt(segment.layout.vmsize)) else { continue }
+                    mappedRanges.append(segmentRange)
                 }
             }
         }
