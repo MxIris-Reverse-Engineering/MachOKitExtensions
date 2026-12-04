@@ -54,8 +54,10 @@ extension CodeImageSet {
             return placeOutsideEveryImage(unslid: address)
         }
         let image = images[imageIndex]
-        let segment = image.reader.segments64.first { address >= UInt64($0.layout.vmaddr) && address < UInt64($0.layout.vmaddr) + UInt64($0.layout.vmsize) }
-        let section = image.reader.sections64.first { address >= UInt64($0.address) && address < UInt64($0.address) + UInt64($0.size) }
+        // Measured from the start rather than summed to an end, which a
+        // malformed size overflows.
+        let segment = image.reader.segments64.first { address >= UInt64($0.layout.vmaddr) && address - UInt64($0.layout.vmaddr) < UInt64($0.layout.vmsize) }
+        let section = image.reader.sections64.first { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }
         let place = { (content: AddressPlace.Content) in
             AddressPlace(imageIndex: imageIndex, segmentName: segment?.segmentName, sectionName: section?.sectionName, content: content)
         }

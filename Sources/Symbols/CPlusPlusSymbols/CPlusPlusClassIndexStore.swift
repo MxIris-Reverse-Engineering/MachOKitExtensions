@@ -446,11 +446,17 @@ final class ClassResolver {
     /// class, outermost first: the direct bases and, after each, its own
     /// bases. A virtual base's offset is read from the class's own primary
     /// table; virtual bases of its bases are left out.
+    ///
+    /// A class met again on its own base chain is not walked again: no class
+    /// is its own base, but a malformed binary's type information can say
+    /// so, and walking each base's bases down to the depth limit grew as the
+    /// base count to the 16th power. A diamond, where a base is reached by
+    /// two chains, is walked on each.
     func subobjects(of handle: ClassHandle) -> [(offset: Int, className: String, handle: ClassHandle?)] {
-        subobjects(of: handle, at: 0, depth: 0, rootPrimaryTable: record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 })
+        subobjects(of: handle, at: 0, depth: 0, rootPrimaryTable: record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 }, classesOnChain: [handle])
     }
 
-    private func subobjects(of handle: ClassHandle, at classOffset: Int, depth: Int, rootPrimaryTable: VirtualTableRecord?) -> [(offset: Int, className: String, handle: ClassHandle?)] {
+    private func subobjects(of handle: ClassHandle, at classOffset: Int, depth: Int, rootPrimaryTable: VirtualTableRecord?, classesOnChain: Set<ClassHandle>) -> [(offset: Int, className: String, handle: ClassHandle?)] {
         guard depth < 16, let record = record(of: handle) else { return [] }
         var result: [(offset: Int, className: String, handle: ClassHandle?)] = []
         for (baseIndex, base) in record.bases.enumerated() {
@@ -466,8 +472,8 @@ final class ClassResolver {
                 subobjectOffset = classOffset + base.offset
             }
             result.append((subobjectOffset, record.value.bases[baseIndex].qualifiedName, baseHandle))
-            if let baseHandle {
-                result += subobjects(of: baseHandle, at: subobjectOffset, depth: depth + 1, rootPrimaryTable: rootPrimaryTable)
+            if let baseHandle, !classesOnChain.contains(baseHandle) {
+                result += subobjects(of: baseHandle, at: subobjectOffset, depth: depth + 1, rootPrimaryTable: rootPrimaryTable, classesOnChain: classesOnChain.union([baseHandle]))
             }
         }
         return result

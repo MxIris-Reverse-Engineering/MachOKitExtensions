@@ -54,11 +54,11 @@ final class ImagePointerSlots: @unchecked Sendable {
 
     init(image: IndexedImage) {
         self.image = image
-        let sections: [any SectionProtocol]
+        let sections: [SectionGeometry]
         let offsetForAddress: (Int) -> Int
         switch image {
         case .file(let file):
-            sections = file.sections
+            sections = Self.sectionGeometries(sections64: file.sections64, sections32: file.sections32, is64Bit: file.is64Bit)
             let converter = SymbolValueOffsetConverter(for: file)
             offsetForAddress = { converter.offset(forSymbolValue: $0) }
             if let cache = file.cache {
@@ -68,7 +68,7 @@ final class ImagePointerSlots: @unchecked Sendable {
                 source = .standaloneFile(contentsByOffset: Self.fixupContents(of: file, image: image, offsetForAddress: offsetForAddress))
             }
         case .process(let processImage):
-            sections = processImage.sections
+            sections = Self.sectionGeometries(sections64: Array(processImage.sections64), sections32: Array(processImage.sections32), is64Bit: processImage.is64Bit)
             let textAddress = processImage.segments.first { $0.segmentName == "__TEXT" }.map { $0.virtualMemoryAddress } ?? 0
             offsetForAddress = { $0 - textAddress }
             let headerAddress = UInt64(UInt(bitPattern: processImage.ptr))
@@ -76,9 +76,13 @@ final class ImagePointerSlots: @unchecked Sendable {
         }
         var dataSectionRanges: [Range<Int>] = []
         var executableRanges: [Range<Int>] = []
-        for section in sections where section.size > 0 {
-            let start = offsetForAddress(section.address)
-            let range = start ..< start + section.size
+        for (section, address, size) in sections where size > 0 {
+            // A malformed section's address or end may lie past what an
+            // `Int` holds; such a section is left out.
+            guard let address = Int(exactly: address), let size = Int(exactly: size) else { continue }
+            let start = offsetForAddress(address)
+            guard case (let end, false) = start.addingReportingOverflow(size) else { continue }
+            let range = start ..< end
             if section.flags.attributes.contains(.pure_instructions) || section.flags.attributes.contains(.some_instructions) {
                 executableRanges.append(range)
             } else if Self.mayHoldTypeInfoOrVirtualTable(section) {
@@ -269,6 +273,17 @@ final class ImagePointerSlots: @unchecked Sendable {
         return !excludedSectionNames.contains(sectionName) && !sectionName.hasPrefix("__objc_") && !sectionName.hasPrefix("__thread_")
     }
 
+    /// A section with its address and size as its header gives them:
+    /// MachOKit's `Int` accessors trap on a value of 2^63 or more, which a
+    /// malformed binary gives.
+    private typealias SectionGeometry = (section: any SectionProtocol, address: UInt64, size: UInt64)
+
+    private static func sectionGeometries(sections64: [Section64], sections32: [Section], is64Bit: Bool) -> [SectionGeometry] {
+        is64Bit
+            ? sections64.map { ($0, UInt64($0.layout.addr), UInt64($0.layout.size)) }
+            : sections32.map { ($0, UInt64($0.layout.addr), UInt64($0.layout.size)) }
+    }
+
     /// The image's segments other than `__PAGEZERO` and `__LINKEDIT`, as
     /// address ranges moved by `slide`.
     private static func imageAddressRanges(of segments: [any SegmentCommandProtocol], slide: Int64) -> [Range<UInt64>] {
@@ -284,7 +299,11 @@ final class ImagePointerSlots: @unchecked Sendable {
     /// none.
     private static func fixupContents(of file: MachOFile, image: IndexedImage, offsetForAddress: (Int) -> Int) -> [Int: Content] {
         var contentsByOffset: [Int: Content] = [:]
-        let textAddress = file.segments.first { $0.segmentName == "__TEXT" }.map { $0.virtualMemoryAddress } ?? 0
+        // The load command's fields as they stand, not MachOKit's `Int`
+        // accessors, which trap on a malformed binary's value of 2^63 or more.
+        let segmentAddresses: [UInt64] = file.is64Bit ? file.segments64.map { UInt64($0.layout.vmaddr) } : file.segments32.map { UInt64($0.layout.vmaddr) }
+        let segmentNames = file.is64Bit ? file.segments64.map(\.segmentName) : file.segments32.map(\.segmentName)
+        let textAddress = segmentNames.firstIndex(of: "__TEXT").flatMap { Int(exactly: segmentAddresses[$0]) } ?? 0
         let cached = file.cached
         if let chainedFixups = cached.dyldChainedFixups {
             let fixupPointers = cached.fixupPointers
@@ -311,19 +330,25 @@ final class ImagePointerSlots: @unchecked Sendable {
             }
             return contentsByOffset
         }
-        let segments = file.segments
+        // A slot's address: its segment's plus the opcodes' offset into it,
+        // which a malformed binary may move past what an `Int` holds.
+        func slotAddress(segmentIndex: Int, segmentOffset: UInt) -> Int? {
+            guard segmentAddresses.indices.contains(segmentIndex),
+                  case (let address, false) = segmentAddresses[segmentIndex].addingReportingOverflow(UInt64(segmentOffset))
+            else { return nil }
+            return Int(exactly: address)
+        }
         for rebase in file.rebases where rebase.type == .pointer {
-            guard segments.indices.contains(rebase.segmentIndex) else { continue }
-            let slotOffset = offsetForAddress(segments[rebase.segmentIndex].virtualMemoryAddress + Int(rebase.segmentOffset))
+            guard let slot = slotAddress(segmentIndex: rebase.segmentIndex, segmentOffset: rebase.segmentOffset) else { continue }
+            let slotOffset = offsetForAddress(slot)
             guard let stored = try? file.readElement(offset: slotOffset) as UInt64 else { continue }
             let address = stored & addressBits
             guard address != 0 else { continue }
             contentsByOffset[slotOffset] = .internalPointer(offset: offsetForAddress(Int(address)), topByte: UInt8(truncatingIfNeeded: stored >> 56))
         }
         for binding in file.bindingSymbols + file.weakBindingSymbols where binding.type == .pointer {
-            let segmentIndex = Int(binding.segmentIndex)
-            guard segments.indices.contains(segmentIndex) else { continue }
-            let slotOffset = offsetForAddress(segments[segmentIndex].virtualMemoryAddress + Int(binding.segmentOffset))
+            guard let address = slotAddress(segmentIndex: Int(binding.segmentIndex), segmentOffset: UInt(binding.segmentOffset)) else { continue }
+            let slotOffset = offsetForAddress(address)
             contentsByOffset[slotOffset] = .boundSymbol(
                 name: binding.symbolName,
                 addend: binding.addend,

@@ -91,19 +91,37 @@ import OSToolbox
         var cStringSectionRanges: [Range<UInt64>] = []
         var constantStringSectionRanges: [Range<UInt64>] = []
 
+        // Where each segment lies, so that a section can be checked against
+        // the segment that holds it.
+        var segmentRangesByName: [String: Range<UInt64>] = [:]
+        for segment in image.reader.segments64 {
+            let segmentStart = UInt64(segment.layout.vmaddr)
+            let (segmentEnd, overflows) = segmentStart.addingReportingOverflow(UInt64(segment.layout.vmsize))
+            if !overflows {
+                segmentRangesByName[segment.segmentName] = segmentStart ..< segmentEnd
+            }
+        }
+
         var ordinal = 0
         var sections: [Section64] = []
         for section in image.reader.sections64 {
             sections.append(section)
             ordinal += 1
             let sectionStart = UInt64(section.address)
-            let sectionRange = sectionStart ..< sectionStart + UInt64(section.size)
+            // A section whose end would pass 2^64 is malformed and counts as
+            // empty; its ordinal still counts.
+            let sectionRange = checkedAddressRange(startingAt: sectionStart, size: UInt64(section.size)) ?? sectionStart ..< sectionStart
             let sectionName = section.sectionName
             if section.segmentName == "__TEXT", sectionName == "__text" {
                 textStart = sectionRange.lowerBound
                 textEnd = sectionRange.upperBound
                 textSectionOrdinal = ordinal
-            } else if section.flags.type == .symbol_stubs, !sectionRange.isEmpty, section.layout.reserved2 >= 4 {
+            } else if section.flags.type == .symbol_stubs, !sectionRange.isEmpty, section.layout.reserved2 >= 4,
+                      // A malformed size reaching past the section's segment
+                      // would have the stubs counted from it alone: a
+                      // terabyte's worth, each decoded and filed.
+                      let segmentRange = segmentRangesByName[section.segmentName],
+                      segmentRange.lowerBound <= sectionRange.lowerBound, sectionRange.upperBound <= segmentRange.upperBound {
                 symbolStubRanges.append(sectionRange)
                 // `reserved2` is the size of a stub, `reserved1` the index of
                 // the first stub's entry in the indirect symbol table.
@@ -154,7 +172,7 @@ import OSToolbox
         var dataSegmentRanges: [Range<UInt64>] = []
         var segmentRanges: [Range<UInt64>] = []
         for segment in image.reader.segments64 where segment.layout.vmsize > 0 && segment.segmentName != "__PAGEZERO" {
-            let range = UInt64(segment.layout.vmaddr) ..< UInt64(segment.layout.vmaddr) + UInt64(segment.layout.vmsize)
+            guard let range = checkedAddressRange(startingAt: UInt64(segment.layout.vmaddr), size: UInt64(segment.layout.vmsize)) else { continue }
             segmentRanges.append(range)
             if segment.segmentName != "__TEXT", segment.segmentName != "__LINKEDIT" { dataSegmentRanges.append(range) }
         }
@@ -223,8 +241,10 @@ import OSToolbox
 
         var dataInCodeRanges: [Range<UInt64>] = []
         for entry in linkEdit.dataInCode {
-            let start = headerAddress + UInt64(entry.offset)
-            dataInCodeRanges.append(start ..< start + UInt64(entry.length))
+            guard case (let start, false) = headerAddress.addingReportingOverflow(UInt64(entry.offset)),
+                  let range = checkedAddressRange(startingAt: start, size: UInt64(entry.length))
+            else { continue }
+            dataInCodeRanges.append(range)
         }
         dataInCodeRanges.sort { $0.lowerBound < $1.lowerBound }
         self.dataInCodeRanges = dataInCodeRanges
@@ -272,10 +292,17 @@ import OSToolbox
     /// A function start usually lies in `__text`, read from the section's
     /// bytes. Not always: some images' symbol tables put a start of `__text`
     /// below the section's own start, and such a function is read where it
-    /// lies, as the scan always did.
+    /// lies, as the scan always did — but only within one of the image's
+    /// segments. The symbol table can claim a start anywhere, and dyld does
+    /// not check it: in this process a start nothing maps was read through a
+    /// bare pointer and crashed the process.
     @_spi(Internals) public func instructionPointer(at address: UInt64, count: Int) -> UnsafePointer<UInt32>? {
         if let instructions, address >= textStart, address &+ UInt64(count) &* 4 <= textEnd {
             return instructions.advanced(by: Int((address - textStart) / 4))
+        }
+        let length = UInt64(count) &* 4
+        guard segmentRanges.contains(where: { address >= $0.lowerBound && address <= $0.upperBound && $0.upperBound - address >= length }) else {
+            return nil
         }
         return memory.typedPointer(to: UInt32.self, at: runtimeAddress(ofUnslid: address), length: count &* 4)
     }

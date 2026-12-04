@@ -23,6 +23,7 @@
 ## 内存与平台
 
 - 只有 `InProcessCrossReferenceMemory` 把地址变成指针（`SourceScanTests.onlyInProcessMemoryTurnsAddressesIntoPointers`）；剥签名用平台的掩码 `InProcessContext.addressMask`，不写常量（`coreDefinesNoAddressMaskConstant`，白名单只有 slide info v5 的 34 位 `runtimeOffset` 字段）。
+- **段、节、映射的几何照二进制给的读，算的时候不许 trap**：起点加大小经 `checkedAddressRange(startingAt:size:)`，溢出的那一段当畸形略过；包含判断写成「先减再比」；文件偏移经 `Int(exactly:)`。MachOKit 的 `virtualMemoryAddress`、`fileOffset` 这类取值器把字段 `numericCast` 成 `Int`，值 ≥ 2^63 就崩，所以 `ImageAddressSpace` 读 `layout` 的原始字段。桩节超出所在段的不解码（不然一个声称 1 TB 的 `__stubs` 要解码上千亿个桩）。2026-12-04 代码库体检第 6、9 条，回归测试在 `MalformedSectionTests`。
 - 进程内部分只在 Darwin 上有：`InProcessCrossReferenceMemory` 整个文件、`CodeImageSet.inProcess(...)`（`canImport(Darwin) && arch(arm64)`）。文件模式（`FileCrossReferenceMemory`、从 `FullDyldCache` 或一组 `MachOFile` 建镜像集）与平台无关。本包承诺 Linux，但这个模块在 Linux 上没有编过，也没有 Linux CI。
 
 ## 怎么工作

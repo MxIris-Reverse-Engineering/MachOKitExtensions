@@ -46,8 +46,11 @@ import MachOKit
     private let sharedRegionStart: UInt64?
 
     /// File-offset → address mapping for the standalone case, and the
-    /// address ranges the image spans for ``containsAddress(_:)``.
-    private let segments: [(fileOffset: Int, fileSize: Int, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
+    /// address ranges the image spans for ``containsAddress(_:)``. The load
+    /// command's fields as they stand: MachOKit's `Int` accessors trap on a
+    /// value of 2^63 or more, which a malformed binary gives, so every
+    /// comparison here measures from a start instead of summing to an end.
+    private let segments: [(fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
 
     /// Where the image's mach header sits: the start of `__TEXT`.
     private let textSegmentAddress: UInt64?
@@ -62,12 +65,16 @@ import MachOKit
         } else {
             self.sharedRegionStart = nil
         }
-        segments = machO.segments.map {
-            (fileOffset: $0.fileOffset, fileSize: $0.fileSize, virtualMemoryAddress: UInt64($0.virtualMemoryAddress), virtualMemorySize: UInt64($0.virtualMemorySize))
+        let namedSegments: [(name: String, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)] = machO.is64Bit
+            ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize)) }
+            : machO.segments32.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize)) }
+        segments = namedSegments.map { ($0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
+        let textSegment = namedSegments.first { $0.name == "__TEXT" }
+        textSegmentAddress = textSegment?.virtualMemoryAddress
+        textSegmentRange = textSegment.flatMap { segment in
+            let (end, overflows) = segment.virtualMemoryAddress.addingReportingOverflow(segment.virtualMemorySize)
+            return overflows ? nil : segment.virtualMemoryAddress ..< end
         }
-        let textSegment = machO.segments.first { $0.segmentName == "__TEXT" }
-        textSegmentAddress = textSegment.map { UInt64($0.virtualMemoryAddress) }
-        textSegmentRange = textSegment.map { UInt64($0.virtualMemoryAddress) ..< UInt64($0.virtualMemoryAddress) &+ UInt64($0.virtualMemorySize) }
     }
 
     /// Whether `address` lies in this image's `__TEXT` segment.
@@ -85,7 +92,7 @@ import MachOKit
     /// this image's indexes. This is the test that sends such an address to
     /// the cache's image table instead.
     @_spi(Internals) public func containsAddress(_ address: UInt64) -> Bool {
-        segments.contains { address >= $0.virtualMemoryAddress && address < $0.virtualMemoryAddress &+ $0.virtualMemorySize }
+        segments.contains { address >= $0.virtualMemoryAddress && address - $0.virtualMemoryAddress < $0.virtualMemorySize }
     }
 
     /// An `ExportedSymbol.offset` → address.
@@ -113,10 +120,12 @@ import MachOKit
 
     @_spi(Internals) public func address(forOffset offset: Int) -> UInt64? {
         if let sharedRegionStart {
-            return UInt64(offset) &+ sharedRegionStart
+            return UInt64(bitPattern: Int64(offset)) &+ sharedRegionStart
         }
-        for segment in segments where offset >= segment.fileOffset && offset < segment.fileOffset + segment.fileSize {
-            return segment.virtualMemoryAddress &+ UInt64(offset - segment.fileOffset)
+        guard offset >= 0 else { return nil }
+        let unsignedOffset = UInt64(offset)
+        for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
+            return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
         }
         return nil
     }
@@ -140,12 +149,10 @@ import MachOKit
     @_spi(Internals) public func offset(forAddress address: UInt64) -> Int? {
         if let sharedRegionStart {
             guard address >= sharedRegionStart else { return nil }
-            return Int(address - sharedRegionStart)
+            return Int(exactly: address - sharedRegionStart)
         }
-        for segment in segments {
-            let segmentEnd = segment.virtualMemoryAddress &+ UInt64(segment.fileSize)
-            guard address >= segment.virtualMemoryAddress, address < segmentEnd else { continue }
-            return segment.fileOffset + Int(address - segment.virtualMemoryAddress)
+        for segment in segments where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.fileSize {
+            return Int(exactly: segment.fileOffset &+ (address - segment.virtualMemoryAddress))
         }
         return nil
     }
