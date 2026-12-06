@@ -4,7 +4,7 @@
 
 - 来历：MachOSwiftSection 提案 0097（离线交叉引用与地址符号化）在那边把交叉引用拆成三层，核心层叫 `CrossReferenceCore`；MachOSwiftSection 提案 [0098 move-cross-reference-layers](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Evolutions/0098-move-cross-reference-layers.md) 把它搬来本包，改名 `MachOCodeReferences`，随 2.0.0 发布。
 - 依赖：MachOKit（两处 `@_spi(Support)`，为了 `MemoryTrieTree`）、`MachOKitExtensions`、`MachOReading`（只用 `InProcessContext.addressMask`）、[MachOAddressResolution](MachOAddressResolution.md)（文件模式的槽解析与地址空间）、[ARM64InstructionDecoding](ARM64InstructionDecoding.md)、FrameworkToolbox 的 `OSToolbox`（只为 `Mutex`）。
-- 使用方：MachOObjCSection 的 `ObjCCodeReferences`（ObjC 层）与 MachOSwiftSection 的 `CrossReferenceAnalysis`（Swift 层兼对外的分析器 `CrossReferenceAnalyzer`）。
+- 使用方：MachOObjCSection 的 `ObjCCodeReferences`（ObjC 层）与 MachOSwiftSection 的 `CrossReferenceAnalysis`（Swift 层兼对外的分析器 `CrossReferenceAnalyzer`）；本包的 [MachODisassembly](MachODisassembly.md)（反汇编读它的函数表、`RegisterFile` 与落点）。
 
 ## 接口只给 MachOSwiftSection 用
 
@@ -15,7 +15,7 @@
 ## 不认识任何一种语言
 
 - 核心经识别器接纳各语言层：语言层为每次扫描建一个会话，核心只在五个时机问它（进入函数、解析不认识的调用目标、调用点、算出地址、读槽），扫完函数时再告诉它一声（`leaveFunction()`），会话产出的引用记到语言层自己的记录协议上，不经核心转手。
-- 源码里不许出现 `objc_` / `swift_` 开头的字符串字面量：运行时的名单属于各自的层，由使用方经 `RuntimeLibraryRules` 交给核心（`SourceScanTests.coreSpellsNoRuntimeSymbolName`）。
+- 源码里不许出现 `objc_` / `swift_` 开头的字符串字面量：运行时的名单属于各自的层，由使用方经 `RuntimeLibraryRules` 交给核心（`SourceScanTests.coreSpellsNoRuntimeSymbolName`）。`SourceScanTests` 的三条源码扫描同样扫 `MachODisassembly`：反汇编也只读核心的函数表与镜像内存，不认识语言（`theScansReadTheDisassembly` 确认扫描看得到它的文件）。
 - `IndirectCallEvidence` 只记调用点看得出的事实：载入的位移、arm64e 的鉴别常量、是否混入地址。从哪种表载入（vtable、见证表）是语言的知识，搬来时删掉了从来只写 `.none` 的 `table` 字段。
 - 语言层按镜像读的东西（Objective-C 的节、元数据给的名字）挂在函数表上做附件（`ImageFunctionTableAttachment`），随表一起释放。表强持有附件，所以附件不得强持有表：要经表读取的写成 `unowned`，或把表当参数传进来。MachOSwiftSection 的 `SwiftMetadataNames` 曾经强持有表，两者互相拉住，宿主为控制内存释放的每张函数表都没被回收（2026-12-04 代码库体检第 1 条）。
 - `CoreOnlyScanTests.theCoreScansWithOnlyARecognizerFromTests` 不装任何语言层，只装测试里定义的一个识别器，驱动扫描器扫完 Foundation：所有调进 libobjc 的调用都由这个识别器代为记录，证明扩展点是开放的。
@@ -42,6 +42,12 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 
 为此扫描器在任何会话观察槽时都要看算出的地址（`looksAtBuiltAddresses`），而 ObjC 会话总是观察 `__objc_superrefs`，所以每个 `add` / `adr` 都会进 `noteAddress`；进去后先做最便宜的判断。
 
+## 最近符号不跨节；指针值正好指向的符号（MachOSwiftSection 提案 function-catalog-and-annotated-disassembly 步骤 6A）
+
+- **`nearestSymbol(toUnslid:inImageAt:)` 只取地址所在节里的符号，地址不在任何节里时不给。** 别的节的符号说明不了这里是什么。macOS 27 的 cache 把所有 ObjC 字符串（selector、类名、方法类型）收进 libobjc 的 `__OBJC_RO` 段，这个段一个节都没有；原来那里的地址会报另一个段里一亿多字节之外的符号加巨大偏移，注解反汇编里 `-[NSOperation start]` 传给 `_NSMethodExceptionProem` 的 `_cmd` 因此注成 `__ZL14protoPrototype.2+0x62e2280`。现在 `AddressPlace` 报 `.data`，由语言层判断它是不是 selector 字符串。
+- **新 SPI `symbol(atRuntimeAddress:)`**：一个指针值正好指向哪个镜像的哪个符号。cache 构建器把 `___stack_chk_guard` 这类数据符号的 bind 解成了地址，槽里不再有名字；MachOSwiftSection 的门面用它把这种槽说成 `.importedSymbol`，与独立文件里按名字 bind 的槽一致。
+- 回归测试：本包的 `NearestSymbolTests`（更早的节里的符号不算最近、不在任何节里的地址没有最近符号、同一节里的照旧算、指针值说出正好从那里起的符号），MachOSwiftSection 的 `SymbolicationTests`（本机 cache 的 `-[NSOperation start]`）。
+
 ## 吞吐
 
 搬来之后量过一次（2026-11-19，JHs-Mac-Studio-Ultra，macOS 27.2，Xcode 26.6，release，MachOSwiftSection 的 `ScanThroughputBenchmarkTests`）。两侧交替各跑三轮、每项取最好：基线是 MachOSwiftSection 的 `origin/next`（三层都还在那边），候选是三个仓库的 `feature/move-cross-reference-layers`（同时包含两份搬迁提案）。
@@ -62,5 +68,5 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 
 ## 测试
 
-- `MachOCodeReferencesTests`：`ScanShapesFixture` 用 `FixtureCompiler` 汇编出一个库，每个函数就是测试要钉住的指令序列——`SlotAddressScanTests`（取槽地址记在 `add` 上、经它或它的副本再载入不重记、普通的 `adrp; ldr` 照旧）、`InstanceVariableMergePointTests`（两条路径各算一个偏移变量地址、在载入处汇合；没有分支时记在 `add` 上不记在载入上）、`FunctionAddressScanTests`（`adrp; add` 与 `adr` 取函数起点记成引用、函数内部的地址不算、不要求时不记、每个进入的函数都离开一次）；`CoreOnlyScanTests`（核心单独扫描、`IndirectCallEvidence` 只剩三项）、`MalformedExportTrieTests`（导出树里畸形的长度不让读越界或陷入，在子进程里跑）、`SourceScanTests`（上面三条源码扫描）。要带 dyld shared cache 的 arm64 进程的那几条在别处跳过。
+- `MachOCodeReferencesTests`：`ScanShapesFixture` 用 `FixtureCompiler` 汇编出一个库，每个函数就是测试要钉住的指令序列——`SlotAddressScanTests`（取槽地址记在 `add` 上、经它或它的副本再载入不重记、普通的 `adrp; ldr` 照旧）、`InstanceVariableMergePointTests`（两条路径各算一个偏移变量地址、在载入处汇合；没有分支时记在 `add` 上不记在载入上）、`FunctionAddressScanTests`（`adrp; add` 与 `adr` 取函数起点记成引用、函数内部的地址不算、不要求时不记、每个进入的函数都离开一次）；`CoreOnlyScanTests`（核心单独扫描、`IndirectCallEvidence` 只剩三项）、`NearestSymbolTests`（见上一节）、`MalformedExportTrieTests`（导出树里畸形的长度不让读越界或陷入，在子进程里跑）、`SourceScanTests`（上面三条源码扫描）。要带 dyld shared cache 的 arm64 进程的那几条在别处跳过。
 - 其余测试经分析器走，留在 MachOSwiftSection 的 `CrossReferenceAnalysisTests`；本包没有 CI，这里的测试只在本地跑。
