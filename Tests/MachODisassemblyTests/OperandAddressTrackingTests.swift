@@ -269,11 +269,18 @@ struct OperandAddressTrackingTests {
         }
         #expect(calls.table.starts[joinIndex] == calls.start)
         let stubCall = try #require(calls.instructions[4].operandAddress)
-        guard case .trampoline(let hops, _) = stubCall.place.content else {
+        guard case .trampoline(let hops, let stubTarget) = stubCall.place.content else {
             Issue.record("a call to malloc's stub lies in no stub: \(stubCall.place.content)")
             return
         }
         #expect(hops == [stubCall.address])
+        // The fixture is read alone: the stub's slot binds to a libSystem
+        // nobody loaded, so the stub leads to the name it imports.
+        guard case .importedSymbol(let importedName) = stubTarget else {
+            Issue.record("malloc's stub leads elsewhere: \(stubTarget)")
+            return
+        }
+        #expect(String(cString: importedName) == "_malloc")
 
         let slotLoad = try #require(try Self.disassemble("_loadsGlobalOffsetTableSlot").instruction(at: 4).operandAddress)
         guard case .slot = slotLoad.place.content else {

@@ -160,6 +160,43 @@ struct NearestSymbolTests {
         #expect(nearestSymbol?.offset == 8)
     }
 
+    /// An executable's `__mh_execute_header` lies at its Mach header, in
+    /// `__TEXT` before every section: the address `___dso_handle` stands for,
+    /// which `#dsohandle`, `os_log` and `__cxa_atexit` take with `adrp; add`.
+    /// A symbol starting exactly at an address in no section still names it;
+    /// the section bound exists against a far symbol plus an offset, not
+    /// against an exact hit.
+    @Test func aSymbolStartingAtAnAddressInNoSectionNamesIt() throws {
+        let executable = try FixtureCompiler.shared.executable(named: "NearestSymbolHeader", language: .c, source: "int main(void) { return 0; }")
+        let machO = try HostSlice.machOFile(at: executable)
+        let images = CodeImageSet.files(
+            [machO],
+            rules: RuntimeLibraryRules(isRuntimeLibrary: { _ in false }, isRuntimeHelperName: { _ in false }),
+            visitingRuntimeLibrarySymbols: { _, _ in }
+        )
+        let header = try #require(machO.symbols.first { $0.name == "__mh_execute_header" })
+        let headerAddress = UInt64(header.offset)
+        try #require(!machO.sections64.contains { headerAddress >= UInt64($0.address) && headerAddress - UInt64($0.address) < UInt64($0.size) }, "a section holds the Mach header")
+
+        let nearestSymbol = images.nearestSymbol(toUnslid: headerAddress, inImageAt: 0)
+        #expect(nearestSymbol?.name == "__mh_execute_header")
+        #expect(nearestSymbol?.offset == 0)
+        let place = images.place(ofUnslid: headerAddress)
+        #expect(place.segmentName == "__TEXT")
+        #expect(place.sectionName == nil)
+        guard case .data(let placeSymbol) = place.content else {
+            Issue.record("\(place.content)")
+            return
+        }
+        #expect(placeSymbol?.name == "__mh_execute_header")
+        #expect(placeSymbol?.offset == 0)
+        let pointed = images.symbol(atRuntimeAddress: images.images[0].runtimeAddress(ofUnslid: headerAddress))
+        #expect(pointed?.imageIndex == 0)
+        #expect(pointed?.name == "__mh_execute_header")
+        // Past the header, still in no section: no symbol plus an offset.
+        #expect(images.nearestSymbol(toUnslid: headerAddress + 8, inImageAt: 0) == nil)
+    }
+
     /// A pointer to `_labeled` names it; a pointer into it names nothing.
     @Test func aPointerValueNamesTheSymbolStartingThere() throws {
         let (_, images, labeled) = try Self.fixture()

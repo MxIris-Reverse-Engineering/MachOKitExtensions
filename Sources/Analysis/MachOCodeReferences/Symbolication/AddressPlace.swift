@@ -179,6 +179,11 @@ extension CodeImageSet {
     /// selector of the cache — and the nearest symbol below one of those
     /// addresses lay a hundred megabytes away, in another segment.
     ///
+    /// A symbol starting exactly at an address in no section still names it,
+    /// at offset 0: an executable's `__mh_execute_header` lies at its Mach
+    /// header, before every section, and is the address `___dso_handle`
+    /// stands for — what `#dsohandle`, `os_log` and `__cxa_atexit` take.
+    ///
     /// The section's address range alone does not tell a symbol's section: a
     /// zero-length label closing the section before lies at the very address
     /// this one starts at. A symbol table entry is taken by the section it
@@ -188,15 +193,15 @@ extension CodeImageSet {
     @_spi(Internals) public func nearestSymbol(toUnslid address: UInt64, inImageAt imageIndex: Int) -> (name: String, offset: UInt64)? {
         let image = images[imageIndex]
         let sections = image.reader.sections64
+        let linkEdit = linkEdit(ofImageAt: imageIndex)
         guard let sectionIndex = sections.firstIndex(where: { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }) else {
-            return nil
+            return symbol(startingExactlyAt: address, inImageAt: imageIndex, linkEdit: linkEdit).map { ($0, 0) }
         }
         let sectionStart = UInt64(sections[sectionIndex].address)
         // `n_sect` is one byte: past the 255th section the symbol table cannot
         // name the section, and the address range alone decides.
         let sectionOrdinal = sectionIndex + 1
         let symbolTableNamesTheSection = sectionOrdinal <= Int(UInt8.max)
-        let linkEdit = linkEdit(ofImageAt: imageIndex)
         var best: (address: UInt64, name: String)?
         // Names the symbol table files under another section at an address
         // the range check lets through.
@@ -219,6 +224,22 @@ extension CodeImageSet {
             if isCloser(symbolAddress), !namesOfOtherSections.contains(symbol.name) { best = (symbolAddress, symbol.name) }
         }
         return best.map { ($0.name, address - $0.address) }
+    }
+
+    /// The name of a symbol — from the symbol table or the export trie —
+    /// starting exactly at the unslid `address`.
+    private func symbol(startingExactlyAt address: UInt64, inImageAt imageIndex: Int, linkEdit: ImageLinkEdit) -> String? {
+        for symbolIndex in linkEdit.symbols.indices {
+            let entry = linkEdit.symbols[symbolIndex]
+            guard ImageLinkEdit.isDefinedInSection(entry), entry.n_value == address, let name = linkEdit.name(ofSymbolAt: symbolIndex) else { continue }
+            return String(cString: name)
+        }
+        let image = images[imageIndex]
+        for symbol in image.reader.exportedSymbols {
+            guard let offset = symbol.offset, image.unslidAddress(atHeaderOffset: offset) == address else { continue }
+            return symbol.name
+        }
+        return nil
     }
 
     /// The symbol a pointer value names: the image holding the runtime
