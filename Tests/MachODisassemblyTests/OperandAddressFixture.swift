@@ -26,6 +26,12 @@ import MachOFixtureSupport
 ///   `malloc` through a stub, and the tail branch to `callee`.
 /// - `callsClobber` builds a page into `x8`, caller-saved, and `x19`,
 ///   callee-saved, and completes both after a call.
+/// - `buildsAddressWithAdr` builds the address of its own `ret` with `adr`;
+///   `prefetchesLiteral` prefetches a doubleword placed in a data-in-code
+///   range after its `ret` with a literal `prfm`.
+/// - `forgetsAfterTransfer` builds a page into `x8`, caller-saved, and
+///   `x19`, callee-saved, tail-branches away, and completes both after the
+///   branch, where no branch of the function lands.
 /// - `mergesDisagreeingPaths` builds `variable`'s address on one path and
 ///   `otherVariable`'s on the other into `x9`, and loads through it where they
 ///   meet; `mergesAgreeingPaths` builds one address before a branch that skips
@@ -124,6 +130,35 @@ enum OperandAddressFixture {
         add x19, x19, Lgreeting@PAGEOFF
         ret
 
+        .globl _buildsAddressWithAdr
+        .p2align 2
+    _buildsAddressWithAdr:
+        adr x0, 1f
+        nop
+    1:
+        ret
+
+        .globl _prefetchesLiteral
+        .p2align 2
+    _prefetchesLiteral:
+        prfm pldl1keep, Lprefetched_doubleword
+        ret
+        .p2align 3
+        .data_region
+    Lprefetched_doubleword:
+        .quad 0x0102030405060708
+        .end_data_region
+
+        .globl _forgetsAfterTransfer
+        .p2align 2
+    _forgetsAfterTransfer:
+        adrp x8, Lgreeting@PAGE
+        adrp x19, Lgreeting@PAGE
+        b _callee
+        add x8, x8, Lgreeting@PAGEOFF
+        add x19, x19, Lgreeting@PAGEOFF
+        ret
+
         .globl _mergesDisagreeingPaths
         .p2align 2
     _mergesDisagreeingPaths:
@@ -213,5 +248,70 @@ enum OperandAddressFixture {
             throw FixtureLookupError(description: "no \(segmentName),\(sectionName)")
         }
         return UInt64(section.address) ..< UInt64(section.address + section.size)
+    }
+}
+
+/// Two standalone libraries, both linked at 0, made one image set: what
+/// shows that an address one file's code makes is read in that file alone.
+///
+/// - `PastTheImage`'s `_branchesPastTheImage` branches a megabyte forward,
+///   past every segment of its own library.
+/// - `LargeData` reserves four megabytes of zero-filled `__DATA,__bss`,
+///   which covers that same unslid address in its own address space.
+enum OverlappingFilesFixture {
+    /// How far `_branchesPastTheImage` branches.
+    static let branchDistance: UInt64 = 0x10_0000
+
+    static func libraryURLs() throws -> (pastTheImage: URL, largeData: URL) {
+        let pastTheImage = try FixtureCompiler.shared.dynamicLibrary(
+            named: "PastTheImage",
+            language: .c,
+            sourceFiles: [FixtureSourceFile(name: "PastTheImage.s", contents: """
+                .section __TEXT,__text,regular,pure_instructions
+
+                .globl _branchesPastTheImage
+                .p2align 2
+            _branchesPastTheImage:
+                // b . + 0x100000
+                .long 0x14040000
+                ret
+
+                .subsections_via_symbols
+
+            """)]
+        )
+        let largeData = try FixtureCompiler.shared.dynamicLibrary(
+            named: "LargeData",
+            language: .c,
+            sourceFiles: [FixtureSourceFile(name: "LargeData.s", contents: """
+                .section __TEXT,__text,regular,pure_instructions
+
+                .globl _largeDataFunction
+                .p2align 2
+            _largeDataFunction:
+                ret
+
+                .globl _largeBuffer
+                .zerofill __DATA,__bss,_largeBuffer,0x400000,3
+
+                .subsections_via_symbols
+
+            """)]
+        )
+        return (pastTheImage, largeData)
+    }
+
+    /// Both libraries as one image set, `PastTheImage` first, and its
+    /// function table.
+    static func imagesAndTable() throws -> (pastTheImage: MachOFile, largeData: MachOFile, images: CodeImageSet, table: ImageFunctionTable) {
+        let urls = try libraryURLs()
+        let pastTheImage = try HostSlice.machOFile(at: urls.pastTheImage)
+        let largeData = try HostSlice.machOFile(at: urls.largeData)
+        let images = CodeImageSet.files(
+            [pastTheImage, largeData],
+            rules: RuntimeLibraryRules(isRuntimeLibrary: { _ in false }, isRuntimeHelperName: { _ in false }),
+            visitingRuntimeLibrarySymbols: { _, _ in }
+        )
+        return (pastTheImage, largeData, images, images.transientFunctionTable(ofImageAt: 0))
     }
 }

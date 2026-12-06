@@ -55,6 +55,18 @@ struct OperandAddressTrackingTests {
         #expect(try function.instruction(at: 8).operandAddress == nil, "ret makes no address")
     }
 
+    /// `adr` builds the whole address in one instruction, which carries it,
+    /// materialized.
+    @Test func adrIsMaterialized() throws {
+        let function = try Self.disassemble("_buildsAddressWithAdr")
+        let addressInstruction = try function.instruction(at: 0)
+
+        #expect(addressInstruction.mnemonic == "adr")
+        let operandAddress = try #require(addressInstruction.operandAddress)
+        #expect(operandAddress.role == .materialized)
+        #expect(operandAddress.address == function.start + 8)
+    }
+
     /// A load through the page `adrp` built reads the slot at the page plus
     /// the displacement; through an address `add` completed, `ldrsw` and
     /// `ldp` read at that address plus theirs.
@@ -144,6 +156,18 @@ struct OperandAddressTrackingTests {
         #expect(wordLoad.operandAddress?.address == ARM64InstructionWord.wordLoadLiteral(wordLoad.word, at: wordLoad.address)?.slotAddress)
     }
 
+    /// A literal `prfm` reads no register, and is no load the scanner
+    /// follows; it still carries the address it prefetches.
+    @Test func literalPrefetchesCarryTheirAddress() throws {
+        let function = try Self.disassemble("_prefetchesLiteral")
+        let prefetch = try function.instruction(at: 0)
+
+        #expect(prefetch.mnemonic == "prfm")
+        let operandAddress = try #require(prefetch.operandAddress)
+        #expect(operandAddress.role == .literalLoad)
+        #expect(operandAddress.address == (function.start + 8 + 7) & ~UInt64(7))
+    }
+
     /// Every branch and call carries Capstone's target: the same address the
     /// hand decoder computes, a call's role `.callTarget`, every other's
     /// `.branchTarget`.
@@ -184,6 +208,22 @@ struct OperandAddressTrackingTests {
         let callerSavedCompletion = try function.instruction(at: 12)
         let calleeSavedCompletion = try function.instruction(at: 16)
 
+        #expect(callerSavedCompletion.mnemonic == "add")
+        #expect(callerSavedCompletion.operandAddress == nil)
+        #expect(calleeSavedCompletion.operandAddress?.role == .materialized)
+        #expect(calleeSavedCompletion.operandAddress?.address == strings.lowerBound)
+    }
+
+    /// After an unconditional transfer, an instruction no branch of the
+    /// function lands on is reached from elsewhere: the caller-saved
+    /// registers are unknown there, the callee-saved ones kept.
+    @Test func anInstructionAfterATransferForgetsCallerSavedRegisters() throws {
+        let function = try Self.disassemble("_forgetsAfterTransfer")
+        let strings = try function.range(ofSection: "__cstring", inSegment: "__TEXT")
+        let callerSavedCompletion = try function.instruction(at: 12)
+        let calleeSavedCompletion = try function.instruction(at: 16)
+
+        #expect(try function.instruction(at: 8).mnemonic == "b")
         #expect(callerSavedCompletion.mnemonic == "add")
         #expect(callerSavedCompletion.operandAddress == nil)
         #expect(calleeSavedCompletion.operandAddress?.role == .materialized)
@@ -277,5 +317,32 @@ struct OperandAddressTrackingTests {
             return
         }
         #expect(named.place.sectionName == "__ref_slots")
+    }
+
+    /// Standalone files each keep their own unslid addresses: an address
+    /// one file's code makes and no segment of that file holds is no
+    /// address of another file that happens to hold the same unslid one. It
+    /// was looked up in the whole set, as a cache image's call into another
+    /// image is, and read as the other file's data.
+    @Test func anAddressPastAStandaloneFileIsReadInNoOtherFile() throws {
+        let (pastTheImage, _, images, table) = try OverlappingFilesFixture.imagesAndTable()
+        let start = try DisassemblyFixture.address(ofSymbolNamed: "_branchesPastTheImage", in: pastTheImage)
+        let target = start + OverlappingFilesFixture.branchDistance
+        try #require(images.place(ofUnslid: target, inImageAt: 1).imageIndex == 1)
+        guard case .data = images.place(ofUnslid: target, inImageAt: 1).content else {
+            Issue.record("the other library does not hold the branch's target, so the test proves nothing")
+            return
+        }
+
+        let instructions = try FunctionDisassembler(images: images).instructions(ofFunctionAt: start, in: table)
+        let branch = try #require(instructions.first)
+        #expect(branch.mnemonic == "b")
+        let operandAddress = try #require(branch.operandAddress)
+        #expect(operandAddress.address == target)
+        #expect(operandAddress.place.imageIndex != 1, "read in the other file: \(operandAddress.place.content)")
+        guard case .unmapped = operandAddress.place.content else {
+            Issue.record("a target past its own file reads as \(operandAddress.place.content)")
+            return
+        }
     }
 }

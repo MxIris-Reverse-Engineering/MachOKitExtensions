@@ -69,10 +69,17 @@ public struct FunctionDisassembler: Sendable {
         ofFunctionAt start: UInt64,
         in table: ImageFunctionTable
     ) throws -> [DecodedInstruction] {
-        guard let functionIndex = table.functionIndex(containing: start), table.starts[functionIndex] == start else {
+        // Looked up among the starts themselves, not by the function
+        // containing the address: the symbol table may put a start outside
+        // `__text` (`__mh_execute_header`, at the Mach header), which the
+        // scanner reads all the same.
+        guard let functionIndex = Self.index(ofStart: start, in: table.starts) else {
             throw FunctionDisassemblyError.noFunctionStart(at: start)
         }
+        // A last start past `__text`'s end has no extent, as the scanner
+        // reads it.
         let end = table.end(ofFunctionAt: functionIndex)
+        guard end > start else { return [] }
         let wordCount = Int((end - start) / 4)
         guard wordCount > 0 else { return [] }
         guard let instructionPointer = table.instructionPointer(at: start, count: wordCount) else {
@@ -165,14 +172,28 @@ public struct FunctionDisassembler: Sendable {
     }
 
     /// What lies at the unslid `address` an instruction of `table`'s image
-    /// makes: read in that image first — a set of standalone files gives each
-    /// file its own unslid addresses — and wherever the set maps it when the
-    /// image does not, as a cache image's call into another image or onto a
-    /// trampoline between images.
+    /// makes: read in that image first, and — for an image of a dyld shared
+    /// cache only — wherever the set maps it when the image does not, as a
+    /// cache image's call into another image or onto a trampoline between
+    /// images. The images of a cache share one unslid address space; every
+    /// other image keeps its own — standalone files, and an image loaded
+    /// outside the cache — so an address no segment of such an image holds
+    /// is no other image's, though another may hold the same unslid one.
     private func place(of address: UInt64, from table: ImageFunctionTable) -> AddressPlace {
         let placeInImage = images.place(ofUnslid: address, inImageAt: table.imageIndex, slotSectionNames: slotSectionNames)
-        guard case .unmapped = placeInImage.content else { return placeInImage }
+        guard case .unmapped = placeInImage.content, table.image.isInSharedCache else { return placeInImage }
         return images.place(ofUnslid: address, slotSectionNames: slotSectionNames)
+    }
+
+    /// The index of `start` in the sorted `starts`, when it is one of them.
+    private static func index(ofStart start: UInt64, in starts: [UInt64]) -> Int? {
+        var lower = 0
+        var upper = starts.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if starts[middle] < start { lower = middle + 1 } else { upper = middle }
+        }
+        return lower < starts.count && starts[lower] == start ? lower : nil
     }
 
     /// The values of `instruction`'s operands an address is read from.

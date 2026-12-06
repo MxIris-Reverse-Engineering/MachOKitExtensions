@@ -12,7 +12,7 @@
 `FunctionDisassembler.instructions(ofFunctionAt:in:)` 从函数表取函数的字（`ImageFunctionTable.instructionPointer(at:count:)`，一次复制出来），每次调用新建一个 `Disassembler<AArch64>(mode: .appleProprietary, skipData:)`——它是 `~Copyable`、非 `Sendable` 的，不能存在 `Sendable` 的 `FunctionDisassembler` 上。传给 Capstone 的地址是未滑动的虚拟地址，`bl` / `adrp` 的操作数按它算，与 MachOSwiftSection `CapstoneThunkDecoder` 的约定相同。
 
 - **`.appleProprietary` 必须开**：不开时 Capstone 在第一条 AMX 之类的 Apple 专有指令上停下，后面全丢。swift-capstone 7.0.0 没有「是否开 detail」的开关，沿用默认（结构化操作数照常可读）。
-- **函数的范围**是函数表的起点到下一个起点（`end(ofFunctionAt:)`），函数之间的填充印在前一个函数末尾。起点不是函数表里的起点时抛 `noFunctionStart`；字读不到时抛 `unreadableInstructions`；Capstone 构造失败抛 `decoderUnavailable`，Capstone 的错误只转成文字，不把它的类型露在接口上。
+- **函数的范围**是函数表的起点到下一个起点（`end(ofFunctionAt:)`），函数之间的填充印在前一个函数末尾。起点直接在 `table.starts` 里二分查找，不经 `functionIndex(containing:)`：后者先要求地址落在 `__text` 里，而符号表会把起点放在 `__text` 之外——可执行文件的 `__mh_execute_header` 归在 `__text` 名下、值是 Mach header——扫描器照样读它（`instructionPointer(at:count:)` 只要求落在本镜像的某个段里），反汇编也照读。作为最后一个起点却在 `__text` 末尾之后的，没有长度，得到空数组，与扫描器跳过它一致。起点不是函数表里的起点时抛 `noFunctionStart`；字读不到时抛 `unreadableInstructions`；Capstone 构造失败抛 `decoderUnavailable`，Capstone 的错误只转成文字，不把它的类型露在接口上。
 
 ## `.long` 的规则
 
@@ -48,7 +48,7 @@ cache 镜像的 `LC_DATA_IN_CODE` 是空的，所以 cache 里放在 `__text` �
 
 每个地址操作数问 `CodeImageSet.place(ofUnslid:inImageAt:slotSectionNames:)` 落在哪：
 
-- **先在本镜像里查**——一组独立文件各有各的地址空间，同一个地址在别的文件里是别的东西；本镜像里是 `.unmapped` 时**再在全集里查**，cache 镜像的调用会落到别的镜像，或落到镜像之间的 stub island 与 cache 共用的桩上。
+- **先在本镜像里查**；本镜像里是 `.unmapped`、**且本镜像在 dyld shared cache 里**（`CodeImage.isInSharedCache`）时，**再在全集里查**：cache 的镜像共用一个未滑动地址空间，cache 镜像的调用会落到别的镜像，或落到镜像之间的 stub island 与 cache 共用的桩上。其余镜像——独立文件，以及进程里不在 cache 中的镜像——各有各的未滑动地址空间，大多都链接在 0，本镜像的段之外的地址在别的镜像里恰好也有东西，那是巧合，不是它要去的地方，所以不回退，照实说 `.unmapped`（`anAddressPastAStandaloneFileIsReadInNoOtherFile`：两个都链接在 0 的库，一个向前跳 1 MB 跳出自己，另一个的 `__bss` 恰好盖住这个地址，回退时会被说成后者的数据）。
 - 同一次调用里按地址记住落点：一个函数的循环、对同一个函数的多次调用会反复算到同一个地址。
 - **`slotSectionNames`**：除了 GOT 与懒指针，哪些节里的字算指针槽。`__objc_selrefs`、`__objc_classrefs` 这类节是语言层的知识，核心不认名字，由使用方传进来（MachOSwiftSection 传 `objectiveCSlotSectionNames`，与它的地址符号化用同一组）；不传时这些地址落在 `.data` 上，同一个地址在反汇编与符号化里就会说成两种东西。
 
@@ -60,8 +60,8 @@ cache 镜像的 `LC_DATA_IN_CODE` 是空的，所以 cache 里放在 `__text` �
 
 `MachODisassemblyTests`：
 
-- `FunctionDisassemblerTests`（`DisassemblyFixture` 汇编出的库）：fixture 函数的每条指令都解出来，助记符序列与 `otool -tv` 逐条相同；data-in-code 的字印 `.long`；解不出的字印 `.long` 且之后继续解；AMX 指令能解（只验了 Capstone 一侧：Xcode 27.2 的 `otool` 与 `llvm-objdump` 都把它印成 `.long` / `<unknown>`）；不是函数起点的地址被拒。
-- `OperandAddressTrackingTests`（`OperandAddressFixture`）：`adrp` 配 `add` 是 `.materialized`、配载入是对槽的 `.load`、写入带 `.store`、字面量载入带自己的地址、调用与分支取 Capstone 的目标、调用作废调用者保存的寄存器、汇合点只留各路一致的、每个地址都有落点、语言层的槽节读成槽。
+- `FunctionDisassemblerTests`（`DisassemblyFixture` 汇编出的库）：fixture 函数的每条指令都解出来，助记符序列与 `otool -tv` 逐条相同；data-in-code 的字印 `.long`；解不出的字印 `.long` 且之后继续解；AMX 指令能解（只验了 Capstone 一侧：Xcode 27.2 的 `otool` 与 `llvm-objdump` 都把它印成 `.long` / `<unknown>`）；不是函数起点的地址被拒；可执行文件在 `__text` 之前的起点（`__mh_execute_header`）照解，在 `__text` 末尾之后的最后一个起点得到空数组。
+- `OperandAddressTrackingTests`（`OperandAddressFixture`）：`adr` 直接是 `.materialized`、`adrp` 配 `add` 是 `.materialized`、配载入是对槽的 `.load`、写入带 `.store`、字面量载入与字面量 `prfm` 带自己的地址（`.literalLoad`）、调用与分支取 Capstone 的目标、调用作废调用者保存的寄存器、无条件转移之后没有分支指向的指令作废调用者保存的寄存器、汇合点只留各路一致的、每个地址都有落点、语言层的槽节读成槽、独立文件跳出自己的地址不去别的文件里找（`OverlappingFilesFixture`）。
 - `OperandAddressCacheTests`（本机有 dyld shared cache 时跑）：CoreFoundation 里每隔 count/100 个函数取一个，每条 `bl` 都是 `.callTarget`，落点都不是 `.unmapped`。
 
-Capstone 与 `otool -tV` 的整镜像对拍在 swift-capstone 的 `OtoolAgreementTests`（按需运行，说明见那边的 `Documentations/Internal/OtoolAgreement.md`）：八个样本、约 930 万个字，地址操作数差异为 0。
+Capstone 与 `otool -tV` 的整镜像对拍在 swift-capstone 的 `OtoolAgreementTests`（按需运行，说明见那边的 `Documentations/Internal/OtoolAgreement.md`）：八个样本、约 930 万个字，地址操作数差异为 0；对拍用的引擎设置与本模块相同（`.appleProprietary` 加 `skipData`），并单独数「otool 解得出、Capstone 标为 illegal」的字——本模块把这种字印成 `.long`，不为 0 时注解汇编会丢指令，对拍因此失败；2026-12-07 实测为 0。

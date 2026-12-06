@@ -113,6 +113,33 @@ enum DisassemblyFixture {
         return (machO, images, images.transientFunctionTable(ofImageAt: 0))
     }
 
+    /// An executable, arm64 only: its symbol table files
+    /// `__mh_execute_header` under `__text` at the Mach header, a function
+    /// start below the section's own start.
+    static func executableURL() throws -> URL {
+        try FixtureCompiler.shared.executable(
+            named: "DisassemblyExecutable",
+            language: .c,
+            source: """
+            __attribute__((noinline)) int executableHelper(int value) { return value * 3; }
+            int main(void) { return executableHelper(2); }
+            """,
+            arguments: ["-arch", "arm64", "-O1"]
+        )
+    }
+
+    /// The file at `url` as the only image of a fresh image set, and that
+    /// image's function table.
+    static func imagesAndTable(ofFileAt url: URL) throws -> (machO: MachOFile, images: CodeImageSet, table: ImageFunctionTable) {
+        let machO = try HostSlice.machOFile(at: url)
+        let images = CodeImageSet.files(
+            [machO],
+            rules: RuntimeLibraryRules(isRuntimeLibrary: { _ in false }, isRuntimeHelperName: { _ in false }),
+            visitingRuntimeLibrarySymbols: { _, _ in }
+        )
+        return (machO, images, images.transientFunctionTable(ofImageAt: 0))
+    }
+
     /// The unslid address of the symbol `name`.
     static func address(ofSymbolNamed name: String, in machO: MachOFile) throws -> UInt64 {
         guard let symbol = machO.symbols.first(where: { $0.name == name }) else {
