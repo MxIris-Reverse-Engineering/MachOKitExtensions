@@ -19,6 +19,12 @@ func envEnable(_ key: String, default defaultValue: Bool = false) -> Bool {
 
 let usingLocalDependencies = envEnable("USING_LOCAL_DEPENDENCIES")
 
+/// The one architecture `MachODisassembly` decodes. A Capstone built without
+/// its AARCH64 backend would let the module compile and every decode fail.
+let capstoneTraits: Set<Package.Dependency.Trait> = [
+    .trait(name: "AARCH64"),
+]
+
 extension Package.Dependency {
     enum LocalSearchPath {
         case package(path: String, isRelative: Bool, isEnabled: Bool = usingLocalDependencies, traits: Set<PackageDescription.Package.Dependency.Trait> = [.defaults])
@@ -126,6 +132,15 @@ let package = Package(
             name: "MachOCodeReferences",
             targets: ["MachOCodeReferences"]
         ),
+        // One function's instructions decoded with Capstone, each with the
+        // address its operands make, and where that address lies. As
+        // language-free as `MachOCodeReferences`, and `@_spi(Internals)` like
+        // it (MachOSwiftSection proposal
+        // `function-catalog-and-annotated-disassembly`).
+        .library(
+            name: "MachODisassembly",
+            targets: ["MachODisassembly"]
+        ),
         // C++ symbol names taken apart, and an image's C++ symbols arranged
         // by the scopes they sit in. Not part of `MachOFoundation`: it
         // carries a C++ demangler that most clients have no use for.
@@ -187,6 +202,22 @@ let package = Package(
         .package(
             url: "https://github.com/Mx-Iris/FrameworkToolbox",
             from: "0.17.0"
+        ),
+        // Capstone's Swift bindings, which `MachODisassembly` decodes with.
+        // 7.0.0 is the first release of the `Disassembler<AArch64>` API it uses
+        // (`AArch64.Mode.appleProprietary`, `SkipData`, `forEachInstruction`).
+        // MachOSwiftSection requires it as well.
+        .package(
+            local: .package(
+                path: "../swift-capstone",
+                isRelative: true,
+                traits: capstoneTraits
+            ),
+            remote: .package(
+                url: "https://github.com/MxIris-Reverse-Engineering/swift-capstone",
+                from: "7.0.0",
+                traits: capstoneTraits
+            )
         ),
     ],
     targets: [
@@ -310,6 +341,16 @@ let package = Package(
             ],
             path: "Sources/Analysis/MachOCodeReferences"
         ),
+        // One function decoded with Capstone. Knows no language, like the
+        // core it reads function tables and image memory from.
+        .target(
+            name: "MachODisassembly",
+            dependencies: [
+                "MachOCodeReferences",
+                .product(name: "Capstone", package: "swift-capstone"),
+            ],
+            path: "Sources/Analysis/MachODisassembly"
+        ),
         // LLVM's Itanium demangler, vendored verbatim from libc++abi under
         // `ItaniumDemangle/` (Apache-2.0 WITH LLVM-exception), behind a plain
         // C interface, so that Swift reads C++ names without C++
@@ -407,6 +448,16 @@ let package = Package(
                 "MachOCodeReferences",
                 "MachOAddressResolution",
                 "ARM64InstructionDecoding",
+                "MachOKitExtensions",
+                "MachOKit",
+            ]
+        ),
+        .testTarget(
+            name: "MachODisassemblyTests",
+            dependencies: [
+                "MachOFixtureSupport",
+                "MachODisassembly",
+                "MachOCodeReferences",
                 "MachOKitExtensions",
                 "MachOKit",
             ]
