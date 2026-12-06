@@ -45,8 +45,9 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 ## 最近符号不跨节；指针值正好指向的符号（MachOSwiftSection 提案 function-catalog-and-annotated-disassembly 步骤 6A）
 
 - **`nearestSymbol(toUnslid:inImageAt:)` 只取地址所在节里的符号，地址不在任何节里时不给。** 别的节的符号说明不了这里是什么。macOS 27 的 cache 把所有 ObjC 字符串（selector、类名、方法类型）收进 libobjc 的 `__OBJC_RO` 段，这个段一个节都没有；原来那里的地址会报另一个段里一亿多字节之外的符号加巨大偏移，注解反汇编里 `-[NSOperation start]` 传给 `_NSMethodExceptionProem` 的 `_cmd` 因此注成 `__ZL14protoPrototype.2+0x62e2280`。现在 `AddressPlace` 报 `.data`，由语言层判断它是不是 selector 字符串。
+- **符号属于哪个节看符号表的 `n_sect`，不只看地址。** 结束前一个节的零长标签，地址恰好等于本节的起点，只按「地址不小于本节起点」判断会把它当成本节的最近符号。符号表条目按 `n_sect` 取舍（节序号超过 255、`n_sect` 装不下时退回只看地址）；导出树不记节，同名符号在符号表里归在别的节下的就不取。
 - **新 SPI `symbol(atRuntimeAddress:)`**：一个指针值正好指向哪个镜像的哪个符号。cache 构建器把 `___stack_chk_guard` 这类数据符号的 bind 解成了地址，槽里不再有名字；MachOSwiftSection 的门面用它把这种槽说成 `.importedSymbol`，与独立文件里按名字 bind 的槽一致。
-- 回归测试：本包的 `NearestSymbolTests`（更早的节里的符号不算最近、不在任何节里的地址没有最近符号、同一节里的照旧算、指针值说出正好从那里起的符号），MachOSwiftSection 的 `SymbolicationTests`（本机 cache 的 `-[NSOperation start]`）。
+- 回归测试：本包的 `NearestSymbolTests`（更早的节里的符号不算最近、不在任何节里的地址没有最近符号、前一个节末尾的零长标签不算本节的、同一节里的照旧算、指针值说出正好从那里起的符号），MachOSwiftSection 的 `SymbolicationTests`（本机 cache 的 `-[NSOperation start]`）。
 
 ## 吞吐
 

@@ -124,6 +124,26 @@ struct FunctionDisassemblerTests {
         throw CompiledFixtureCopies.Failure(description: "no \(name) symbol")
     }
 
+    /// A table of another image set is refused: the places of its operand
+    /// addresses would be read from whatever image the disassembler's own set
+    /// holds at the table's index. Two sets read from the same file hold the
+    /// same image, and one's table decodes through the other.
+    @Test func aTableOfAnotherImageSetIsRefused() throws {
+        let (machO, libraryImages, libraryTable) = try DisassemblyFixture.imagesAndTable()
+        let (_, executableImages, _) = try DisassemblyFixture.imagesAndTable(ofFileAt: DisassemblyFixture.executableURL())
+        let start = try DisassemblyFixture.address(ofSymbolNamed: "_compiledFunction", in: machO)
+
+        #expect(throws: FunctionDisassemblyError.functionTableOfAnotherImageSet(imageIndex: 0)) {
+            try FunctionDisassembler(images: executableImages).instructions(ofFunctionAt: start, in: libraryTable)
+        }
+
+        let (_, sameFileImages, _) = try DisassemblyFixture.imagesAndTable()
+        let throughSameFile = try FunctionDisassembler(images: sameFileImages).instructions(ofFunctionAt: start, in: libraryTable)
+        let throughOwnSet = try FunctionDisassembler(images: libraryImages).instructions(ofFunctionAt: start, in: libraryTable)
+        #expect(throughSameFile.map(\.mnemonic) == throughOwnSet.map(\.mnemonic))
+        #expect(throughSameFile.map { $0.operandAddress?.address } == throughOwnSet.map { $0.operandAddress?.address })
+    }
+
     /// An address where no function starts is refused, even inside one.
     @Test func anAddressThatStartsNoFunctionIsRefused() throws {
         let (machO, images, table) = try DisassemblyFixture.imagesAndTable()

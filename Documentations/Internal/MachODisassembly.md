@@ -13,6 +13,7 @@
 
 - **`.appleProprietary` 必须开**：不开时 Capstone 在第一条 AMX 之类的 Apple 专有指令上停下，后面全丢。swift-capstone 7.0.0 没有「是否开 detail」的开关，沿用默认（结构化操作数照常可读）。
 - **函数的范围**是函数表的起点到下一个起点（`end(ofFunctionAt:)`），函数之间的填充印在前一个函数末尾。起点直接在 `table.starts` 里二分查找，不经 `functionIndex(containing:)`：后者先要求地址落在 `__text` 里，而符号表会把起点放在 `__text` 之外——可执行文件的 `__mh_execute_header` 归在 `__text` 名下、值是 Mach header——扫描器照样读它（`instructionPointer(at:count:)` 只要求落在本镜像的某个段里），反汇编也照读。作为最后一个起点却在 `__text` 末尾之后的，没有长度，得到空数组，与扫描器跳过它一致。起点不是函数表里的起点时抛 `noFunctionStart`；字读不到时抛 `unreadableInstructions`；Capstone 构造失败抛 `decoderUnavailable`，Capstone 的错误只转成文字，不把它的类型露在接口上。
+- **函数表必须出自反汇编器自己的镜像集**（或在同一下标放着同一个镜像的镜像集）：操作数地址落在哪，是按 `table.imageIndex` 到 `images` 里查的，拿另一个镜像集的表会静默查到别的镜像。`CodeImage` 没有身份，按路径、header 地址与 slide 三项核对，不符或下标越界抛 `functionTableOfAnotherImageSet`（`FunctionDisassemblerTests.aTableOfAnotherImageSetIsRefused`）。
 
 ## `.long` 的规则
 

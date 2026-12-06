@@ -94,6 +94,65 @@ struct NearestSymbolTests {
         #expect(nearestSymbol == nil, "\(String(describing: nearestSymbol))")
     }
 
+    /// A zero-length label closing `__DATA,__data` and exported: the linker
+    /// puts it at the very address `__DATA,__unlabeled` starts at, where the
+    /// symbol table files it under `__data` and the export trie under no
+    /// section at all.
+    private static let closingLabelAssembly = """
+        .section __TEXT,__text,regular,pure_instructions
+
+        .globl _function
+        .p2align 2
+    _function:
+        ret
+
+        .section __DATA,__data
+        .p2align 3
+        .globl _labeled
+    _labeled:
+        .quad 1
+        .quad 2
+        .globl _dataEnd
+    _dataEnd:
+
+        .section __DATA,__unlabeled
+        .p2align 3
+        .quad 3
+        .quad 4
+
+        .subsections_via_symbols
+
+    """
+
+    /// A label of the section before, lying where this one starts, is not
+    /// this section's symbol. It was taken for one: the bound was the
+    /// section's start address alone, which the label meets.
+    @Test func aLabelClosingTheSectionBeforeIsNotTheNearest() throws {
+        let library = try FixtureCompiler.shared.dynamicLibrary(
+            named: "NearestSymbolClosingLabel",
+            language: .c,
+            sourceFiles: [FixtureSourceFile(name: "NearestSymbolClosingLabel.s", contents: Self.closingLabelAssembly)]
+        )
+        let machO = try HostSlice.machOFile(at: library)
+        let images = CodeImageSet.files(
+            [machO],
+            rules: RuntimeLibraryRules(isRuntimeLibrary: { _ in false }, isRuntimeHelperName: { _ in false }),
+            visitingRuntimeLibrarySymbols: { _, _ in }
+        )
+        let unlabeled = try Self.section("__unlabeled", of: machO)
+        let dataEnd = try #require(machO.symbols.first { $0.name == "_dataEnd" })
+        try #require(UInt64(dataEnd.offset) == unlabeled.lowerBound, "the linker did not put _dataEnd where __unlabeled starts")
+        try #require(machO.exportedSymbols.contains { $0.name == "_dataEnd" }, "_dataEnd is not exported")
+
+        #expect(images.nearestSymbol(toUnslid: unlabeled.lowerBound, inImageAt: 0) == nil)
+        #expect(images.nearestSymbol(toUnslid: unlabeled.lowerBound + 8, inImageAt: 0) == nil)
+        // `__data` itself still reads its own symbol.
+        let labeled = try #require(machO.symbols.first { $0.name == "_labeled" })
+        let nearestInData = images.nearestSymbol(toUnslid: UInt64(labeled.offset) + 8, inImageAt: 0)
+        #expect(nearestInData?.name == "_labeled")
+        #expect(nearestInData?.offset == 8)
+    }
+
     @Test func aSymbolOfTheSameSectionStillIs() throws {
         let (_, images, labeled) = try Self.fixture()
         let nearestSymbol = images.nearestSymbol(toUnslid: labeled + 8, inImageAt: 0)

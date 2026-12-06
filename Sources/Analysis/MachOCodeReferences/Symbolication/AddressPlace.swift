@@ -178,26 +178,45 @@ extension CodeImageSet {
     /// segments without a single section — libobjc's `__OBJC_RO` holds every
     /// selector of the cache — and the nearest symbol below one of those
     /// addresses lay a hundred megabytes away, in another segment.
+    ///
+    /// The section's address range alone does not tell a symbol's section: a
+    /// zero-length label closing the section before lies at the very address
+    /// this one starts at. A symbol table entry is taken by the section it
+    /// names (`n_sect`), and an export — the trie names no section — is left
+    /// out when the symbol table files its name, at that address, under
+    /// another section.
     @_spi(Internals) public func nearestSymbol(toUnslid address: UInt64, inImageAt imageIndex: Int) -> (name: String, offset: UInt64)? {
         let image = images[imageIndex]
-        guard let section = image.reader.sections64.first(where: { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }) else {
+        let sections = image.reader.sections64
+        guard let sectionIndex = sections.firstIndex(where: { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }) else {
             return nil
         }
-        let sectionStart = UInt64(section.address)
+        let sectionStart = UInt64(sections[sectionIndex].address)
+        // `n_sect` is one byte: past the 255th section the symbol table cannot
+        // name the section, and the address range alone decides.
+        let sectionOrdinal = sectionIndex + 1
+        let symbolTableNamesTheSection = sectionOrdinal <= Int(UInt8.max)
         let linkEdit = linkEdit(ofImageAt: imageIndex)
         var best: (address: UInt64, name: String)?
+        // Names the symbol table files under another section at an address
+        // the range check lets through.
+        var namesOfOtherSections: Set<String> = []
         func isCloser(_ candidate: UInt64) -> Bool {
             candidate >= sectionStart && candidate <= address && best.map { candidate > $0.address } ?? true
         }
         for symbolIndex in linkEdit.symbols.indices {
             let entry = linkEdit.symbols[symbolIndex]
             guard ImageLinkEdit.isDefinedInSection(entry), isCloser(entry.n_value), let name = linkEdit.name(ofSymbolAt: symbolIndex) else { continue }
+            if symbolTableNamesTheSection, Int(entry.n_sect) != sectionOrdinal {
+                namesOfOtherSections.insert(String(cString: name))
+                continue
+            }
             best = (entry.n_value, String(cString: name))
         }
         for symbol in image.reader.exportedSymbols {
             guard let offset = symbol.offset else { continue }
             let symbolAddress = image.unslidAddress(atHeaderOffset: offset)
-            if isCloser(symbolAddress) { best = (symbolAddress, symbol.name) }
+            if isCloser(symbolAddress), !namesOfOtherSections.contains(symbol.name) { best = (symbolAddress, symbol.name) }
         }
         return best.map { ($0.name, address - $0.address) }
     }

@@ -12,6 +12,10 @@ public enum FunctionDisassemblyError: Error, Sendable, Hashable, CustomStringCon
     /// Capstone refused to create an AArch64 engine: it was built without the
     /// AARCH64 backend, or rejected the options.
     case decoderUnavailable(reason: String)
+    /// The function table is not one of the disassembler's image set: the
+    /// set holds no image at the table's index, or another image than the
+    /// table's.
+    case functionTableOfAnotherImageSet(imageIndex: Int)
 
     @_spi(Internals) public var description: String {
         switch self {
@@ -21,6 +25,8 @@ public enum FunctionDisassemblyError: Error, Sendable, Hashable, CustomStringCon
             "the instructions of the function at 0x\(String(functionStart, radix: 16)) cannot be read"
         case .decoderUnavailable(let reason):
             "Capstone cannot decode AArch64: \(reason)"
+        case .functionTableOfAnotherImageSet(let imageIndex):
+            "the function table of image \(imageIndex) is not of the disassembler's image set"
         }
     }
 }
@@ -64,11 +70,19 @@ public struct FunctionDisassembler: Sendable {
     ///
     /// - Parameters:
     ///   - start: The unslid address of a function start of `table`.
-    ///   - table: The function table of the image holding the function.
+    ///   - table: The function table of the image holding the function,
+    ///     made by `images` or by an image set holding the same image at the
+    ///     same index: what its operand addresses lie on is read from
+    ///     `images` at `table.imageIndex`. Any other table is refused
+    ///     (``FunctionDisassemblyError/functionTableOfAnotherImageSet(imageIndex:)``),
+    ///     its image told from the set's by path, header address and slide.
     @_spi(Internals) public func instructions(
         ofFunctionAt start: UInt64,
         in table: ImageFunctionTable
     ) throws -> [DecodedInstruction] {
+        guard Self.holds(table.image, at: table.imageIndex, in: images) else {
+            throw FunctionDisassemblyError.functionTableOfAnotherImageSet(imageIndex: table.imageIndex)
+        }
         // Looked up among the starts themselves, not by the function
         // containing the address: the symbol table may put a start outside
         // `__text` (`__mh_execute_header`, at the Mach header), which the
@@ -183,6 +197,15 @@ public struct FunctionDisassembler: Sendable {
         let placeInImage = images.place(ofUnslid: address, inImageAt: table.imageIndex, slotSectionNames: slotSectionNames)
         guard case .unmapped = placeInImage.content, table.image.isInSharedCache else { return placeInImage }
         return images.place(ofUnslid: address, slotSectionNames: slotSectionNames)
+    }
+
+    /// Whether `images` holds `image` at `imageIndex`. A `CodeImage` has no
+    /// identity of its own; the path, the header address and the slide tell
+    /// apart the images of one set, and an image from those of another.
+    private static func holds(_ image: CodeImage, at imageIndex: Int, in images: CodeImageSet) -> Bool {
+        guard images.images.indices.contains(imageIndex) else { return false }
+        let imageOfSet = images.images[imageIndex]
+        return imageOfSet.path == image.path && imageOfSet.headerAddress == image.headerAddress && imageOfSet.slide == image.slide
     }
 
     /// The index of `start` in the sorted `starts`, when it is one of them.
