@@ -347,6 +347,7 @@ let package = Package(
             name: "MachODisassembly",
             dependencies: [
                 "MachOCodeReferences",
+                "ARM64InstructionDecoding",
                 .product(name: "Capstone", package: "swift-capstone"),
             ],
             path: "Sources/Analysis/MachODisassembly"
@@ -458,6 +459,7 @@ let package = Package(
                 "MachOFixtureSupport",
                 "MachODisassembly",
                 "MachOCodeReferences",
+                "ARM64InstructionDecoding",
                 "MachOKitExtensions",
                 "MachOKit",
             ]

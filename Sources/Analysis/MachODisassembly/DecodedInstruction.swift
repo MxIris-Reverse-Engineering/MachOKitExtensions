@@ -65,7 +65,7 @@ public struct DecodedInstruction: Sendable {
 
 /// An address an instruction's operands make: the target of a branch or a
 /// call, an address `adr` or `adrp` and its completing instruction build, or
-/// the address a load reads from.
+/// the address a load reads from or a store writes to.
 @_spi(Internals)
 public struct OperandAddress: Sendable {
     @_spi(Internals) public enum Role: Sendable, Hashable {
@@ -79,6 +79,12 @@ public struct OperandAddress: Sendable {
         case load
         /// `ldr` (literal).
         case literalLoad
+        /// A write to memory through a base register holding a known
+        /// address — `str*`, `stur*`, `stp`, `stnp`, and the release and
+        /// exclusive stores — the variable written: the base's address plus
+        /// the displacement, the base's alone when post-indexed. Never with
+        /// an index register, never an SVE store.
+        case store
     }
 
     /// The unslid address.

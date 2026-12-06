@@ -141,7 +141,7 @@ struct SourceScanTests {
         ("Sources/Analysis/MachOCodeReferences", 15),
         // Decodes with Capstone and reads through the core's function tables
         // (MachOSwiftSection proposal function-catalog-and-annotated-disassembly).
-        ("Sources/Analysis/MachODisassembly", 2),
+        ("Sources/Analysis/MachODisassembly", 3),
     ]
 
     /// Every Swift file of the scanned modules.

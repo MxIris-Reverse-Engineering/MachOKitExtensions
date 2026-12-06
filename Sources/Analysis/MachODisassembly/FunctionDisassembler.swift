@@ -1,3 +1,4 @@
+import Foundation
 @_spi(Internals) import MachOCodeReferences
 internal import Capstone
 
@@ -34,14 +35,28 @@ public enum FunctionDisassemblyError: Error, Sendable, Hashable, CustomStringCon
 /// `appleProprietary` mode, without which decoding would stop at the first of
 /// them.
 ///
+/// An instruction whose operands make an address carries it
+/// (``DecodedInstruction/operandAddress``): a branch's or a call's target, the
+/// address `adr` or an `adrp` and its completing `add` build, the address a
+/// load reads — worked out with the cross-reference scanner's register rules
+/// (`OperandAddressTracking`) — and what lies there, as
+/// `CodeImageSet.place(ofUnslid:inImageAt:slotSectionNames:)` tells it.
+///
 /// A function runs from its start to the table's next start, so the padding
 /// between two functions is printed at the end of the first.
 @_spi(Internals)
 public struct FunctionDisassembler: Sendable {
     @_spi(Internals) public let images: CodeImageSet
 
-    @_spi(Internals) public init(images: CodeImageSet) {
+    /// The sections, besides the GOT and the lazy pointers, whose words are
+    /// pointer slots: what a language layer reads as slots
+    /// (`__objc_selrefs`, `__objc_classrefs` …). An address in one of them
+    /// lies on a `.slot`; in any other data section, on `.data`.
+    @_spi(Internals) public let slotSectionNames: Set<String>
+
+    @_spi(Internals) public init(images: CodeImageSet, slotSectionNames: Set<String> = []) {
         self.images = images
+        self.slotSectionNames = slotSectionNames
     }
 
     /// The instructions of the function that starts at `start`, through the
@@ -78,12 +93,20 @@ public struct FunctionDisassembler: Sendable {
         }
 
         var instructions: [DecodedInstruction] = []
+        // What Capstone computed for each instruction's operands, by the
+        // instruction's index; `nil` for data.
+        var operandsOfInstructions: [CapstoneAddressOperands?] = []
         instructions.reserveCapacity(wordCount)
+        operandsOfInstructions.reserveCapacity(wordCount)
+        func appendData(at address: UInt64, word: UInt32) {
+            instructions.append(.data(at: address, word: word))
+            operandsOfInstructions.append(nil)
+        }
         var wordIndex = 0
         while wordIndex < wordCount {
             let address = start + UInt64(wordIndex) * 4
             if table.isInDataInCode(address) {
-                instructions.append(.data(at: address, word: words[wordIndex]))
+                appendData(at: address, word: words[wordIndex])
                 wordIndex += 1
                 continue
             }
@@ -97,7 +120,7 @@ public struct FunctionDisassembler: Sendable {
                 let instructionAddress = instruction.address
                 let word = words[Int((instructionAddress - start) / 4)]
                 if instruction.isData || instruction.isIllegal {
-                    instructions.append(.data(at: instructionAddress, word: word))
+                    appendData(at: instructionAddress, word: word)
                 } else {
                     instructions.append(DecodedInstruction(
                         address: instructionAddress,
@@ -107,16 +130,61 @@ public struct FunctionDisassembler: Sendable {
                         isData: false,
                         operandAddress: nil
                     ))
+                    operandsOfInstructions.append(Self.addressOperands(of: instruction))
                 }
             }
             // Capstone skips what it cannot decode four bytes at a time, so the
             // pass covers the run; should it ever stop short, the rest is data.
             let decodedEnd = instructions.last.map { Int(($0.address - start) / 4) + 1 } ?? wordIndex
             for remainingIndex in max(decodedEnd, wordIndex) ..< runEnd {
-                instructions.append(.data(at: start + UInt64(remainingIndex) * 4, word: words[remainingIndex]))
+                appendData(at: start + UInt64(remainingIndex) * 4, word: words[remainingIndex])
             }
             wordIndex = runEnd
         }
+
+        // Every word once, in order: the words of data-in-code ranges are
+        // stepped over, as the scanner steps over them.
+        var tracking = OperandAddressTracking(start: start, words: words)
+        var places: [UInt64: AddressPlace] = [:]
+        for instructionIndex in instructions.indices {
+            let instruction = instructions[instructionIndex]
+            if table.isInDataInCode(instruction.address) { continue }
+            guard let operandAddress = tracking.step(word: instruction.word, at: instruction.address, operands: operandsOfInstructions[instructionIndex]) else { continue }
+            let operandPlace = places[operandAddress.address] ?? self.place(of: operandAddress.address, from: table)
+            places[operandAddress.address] = operandPlace
+            instructions[instructionIndex] = DecodedInstruction(
+                address: instruction.address,
+                word: instruction.word,
+                mnemonic: instruction.mnemonic,
+                operandText: instruction.operandText,
+                isData: instruction.isData,
+                operandAddress: OperandAddress(address: operandAddress.address, role: operandAddress.role, place: operandPlace)
+            )
+        }
         return instructions
+    }
+
+    /// What lies at the unslid `address` an instruction of `table`'s image
+    /// makes: read in that image first — a set of standalone files gives each
+    /// file its own unslid addresses — and wherever the set maps it when the
+    /// image does not, as a cache image's call into another image or onto a
+    /// trampoline between images.
+    private func place(of address: UInt64, from table: ImageFunctionTable) -> AddressPlace {
+        let placeInImage = images.place(ofUnslid: address, inImageAt: table.imageIndex, slotSectionNames: slotSectionNames)
+        guard case .unmapped = placeInImage.content else { return placeInImage }
+        return images.place(ofUnslid: address, slotSectionNames: slotSectionNames)
+    }
+
+    /// The values of `instruction`'s operands an address is read from.
+    private static func addressOperands(of instruction: borrowing InstructionView<AArch64>) -> CapstoneAddressOperands {
+        let operands = instruction.operands
+        let memory = operands.last { $0.memory != nil }?.memory
+        return CapstoneAddressOperands(
+            mnemonic: instruction.mnemonic,
+            lastImmediate: operands.last { $0.immediateValue != nil }?.immediateValue,
+            memory: memory.map { CapstoneAddressOperands.Memory(hasBase: $0.base != .invalid, hasIndex: $0.index != nil, displacement: $0.displacement) },
+            isPostIndex: instruction.writesBackBaseRegister && instruction.isPostIndex,
+            scalesByVectorLength: instruction.operandsText.contains("mul vl")
+        )
     }
 }

@@ -24,7 +24,7 @@ struct FunctionDisassemblerTests {
         let end = table.end(ofFunctionAt: functionIndex)
 
         #expect(instructions.map(\.address) == Array(stride(from: start, to: end, by: 4)))
-        #expect(instructions.allSatisfy { !$0.isData && $0.operandAddress == nil })
+        #expect(instructions.allSatisfy { !$0.isData })
         #expect(instructions.contains { $0.mnemonic == "bl" }, "the function calls compiledCallee")
 
         let otoolInstructions = try OtoolListing.instructions(ofFunctionNamed: "_compiledFunction", inFileAt: DisassemblyFixture.libraryURL())
