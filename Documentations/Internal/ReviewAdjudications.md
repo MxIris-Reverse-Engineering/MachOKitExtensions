@@ -1,0 +1,32 @@
+# 已裁决清单
+
+代码审查与代码库体检里判为「不修」「误报」「有意设计」的发现，连同理由与重新判断的条件。每次审查与体检开始前先对照它：理由仍成立的直接跳过；新证据推翻了理由的，在条目里追记并重新裁决。
+
+从 MachOSwiftSection 迁入的代码，迁入前的裁决记在 MachOSwiftSection 的 `Documentations/Internal/ReviewAdjudications.md`（`next` 分支），编号沿用那边的（如「MSS A4」），不在这里重抄；仍然适用的有 A4、A53、A63、A64、A65、A66、A68，A82 的情况见下面 A3。
+
+---
+
+## A1 — `ImageFunctionTable.init` 一个函数做五件事（2026-12-04 代码库体检，结构类）
+
+- **裁决**：暂不修（2026-12-04，用户批准）。
+- **发现**：`Sources/Analysis/MachOCodeReferences/Scanning/ImageFunctionTable.swift:76-232`，157 行，依次解码桩、收集段、收集 `__text` 符号、合并函数起点、收集 data-in-code，最深嵌套 5 层，局部变量十几个。
+- **为什么不修**：纯结构重排，没有行为上的收益；同轮要修的「桩节大小不设上限」只是在这里加一个上限，不需要先拆。
+- **复审条件**：要在这个初始化器里加第六步；或决定修 MSS A66 / A68 时。拆法：每一步写成返回值元组的私有静态函数。
+
+---
+
+## A2 — `ReferenceScanner` 的状态与指令分派混在一个大 struct 里（2026-12-04 代码库体检，结构类）
+
+- **裁决**：暂不修（2026-12-04，用户批准）。
+- **发现**：`Sources/Analysis/MachOCodeReferences/Scanning/ReferenceScanner.swift:21-130`、`:142-257`。约 24 个存储属性混着分支状态跟踪、四张缓存表与配置开关；`scanFunction` 115 行、二十多个 if / else-if 分支，`ScanSite(` 构造 11 次。
+- **为什么不修**：这是扫描的热路径，拆分后要重新测性能；需要改分支跟踪的两个已知局限（MSS A66、A68）都裁为不修，眼下没有动它的计划。
+- **复审条件**：决定修 MSS A66 或 A68 时一起拆：抽出 `BranchStateTracker`（`carry` / `enter` / `findLoopHeaders`），`ScanSite` 按种类由一个辅助函数生成。
+
+---
+
+## A3 — 单字母泛型参数的存量（2026-12-04 代码库体检，规则类）
+
+- **裁决**：暂不清理（2026-12-04，用户批准）。
+- **发现**：体检检查式 R1 命中 26 处：`Sources/Core/MachOKitExtensions` 15 处（`offset<T>`、`cast<T: BinaryInteger>`、`OptionalProtocol` 的 `map<E, U>` 等）、`Sources/Reading/MachOPointers` 11 处（`resolveAny<T: Resolvable>` 一类）。违反全局指令「泛型参数不得用单字母」。
+- **为什么不修**：与 MSS A82 同样的理由：改名不改行为，但公开泛型 API 的参数名可能被下游的 extension 按名字用到，真要清理时要连同下游一起改。MachOPointers 那 11 处迁入前就在 MSS A82 的范围里。
+- **复审条件**：用户安排清理时。这条只覆盖 2026-12-04 已有的 26 处；之后新加的单字母泛型参数照常算发现。
