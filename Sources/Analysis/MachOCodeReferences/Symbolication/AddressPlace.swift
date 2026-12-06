@@ -23,7 +23,7 @@ import MachOKit
         case slot(SlotContent?)
         case string(StringLiteralReference)
         /// None of the above: the nearest symbol at or below the address in
-        /// its image, when there is one.
+        /// its section, when there is one.
         case data(nearestSymbol: (name: String, offset: UInt64)?)
         /// No image maps the address.
         case unmapped
@@ -171,12 +171,23 @@ extension CodeImageSet {
     /// The nearest symbol at or below the unslid `address` in the image —
     /// from its symbol table and its export trie — and how far past it the
     /// address lies.
+    ///
+    /// Only a symbol in the section holding the address counts, and an
+    /// address in no section has none: a symbol of another section says
+    /// nothing about what lies there. A shared cache gives some images
+    /// segments without a single section — libobjc's `__OBJC_RO` holds every
+    /// selector of the cache — and the nearest symbol below one of those
+    /// addresses lay a hundred megabytes away, in another segment.
     @_spi(Internals) public func nearestSymbol(toUnslid address: UInt64, inImageAt imageIndex: Int) -> (name: String, offset: UInt64)? {
         let image = images[imageIndex]
+        guard let section = image.reader.sections64.first(where: { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }) else {
+            return nil
+        }
+        let sectionStart = UInt64(section.address)
         let linkEdit = linkEdit(ofImageAt: imageIndex)
         var best: (address: UInt64, name: String)?
         func isCloser(_ candidate: UInt64) -> Bool {
-            candidate <= address && best.map { candidate > $0.address } ?? true
+            candidate >= sectionStart && candidate <= address && best.map { candidate > $0.address } ?? true
         }
         for symbolIndex in linkEdit.symbols.indices {
             let entry = linkEdit.symbols[symbolIndex]
@@ -189,5 +200,19 @@ extension CodeImageSet {
             if isCloser(symbolAddress) { best = (symbolAddress, symbol.name) }
         }
         return best.map { ($0.name, address - $0.address) }
+    }
+
+    /// The symbol a pointer value names: the image holding the runtime
+    /// `address` and the name of a symbol starting exactly there.
+    ///
+    /// What a slot of a shared cache holds once the cache builder resolved
+    /// its bind: the address of `___stack_chk_guard`, not its name, which a
+    /// standalone file's slot still binds by.
+    @_spi(Internals) public func symbol(atRuntimeAddress address: UInt) -> (imageIndex: Int, name: String)? {
+        guard let imageIndex = imageIndex(containingRuntimeAddress: address) ?? imageIndex(containingDataAddress: address),
+              let symbol = nearestSymbol(toUnslid: images[imageIndex].unslidAddress(ofRuntime: address), inImageAt: imageIndex),
+              symbol.offset == 0
+        else { return nil }
+        return (imageIndex, symbol.name)
     }
 }
