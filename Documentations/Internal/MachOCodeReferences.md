@@ -42,7 +42,7 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 
 为此扫描器在任何会话观察槽时都要看算出的地址（`looksAtBuiltAddresses`），而 ObjC 会话总是观察 `__objc_superrefs`，所以每个 `add` / `adr` 都会进 `noteAddress`；进去后先做最便宜的判断。
 
-## 最近符号不跨节；指针值正好指向的符号（MachOSwiftSection 提案 function-catalog-and-annotated-disassembly 步骤 6A）
+## 最近符号不跨节；指针值正好指向的符号（MachOSwiftSection 提案 0118 步骤 6A）
 
 - **`nearestSymbol(toUnslid:inImageAt:)` 只取地址所在节里的符号，地址不在任何节里时不给。** 别的节的符号说明不了这里是什么。macOS 27 的 cache 把所有 ObjC 字符串（selector、类名、方法类型）收进 libobjc 的 `__OBJC_RO` 段，这个段一个节都没有；原来那里的地址会报另一个段里一亿多字节之外的符号加巨大偏移，注解反汇编里 `-[NSOperation start]` 传给 `_NSMethodExceptionProem` 的 `_cmd` 因此注成 `__ZL14protoPrototype.2+0x62e2280`。现在 `AddressPlace` 报 `.data`，由语言层判断它是不是 selector 字符串。
 - **不在任何节里、但正好是某个符号起点的地址，仍报那个符号、偏移 0。** 节的限制针对的是「远处的符号加偏移」，不针对精确命中。可执行文件的 `__mh_execute_header` 在 Mach header 上、所有节之前，正是 `___dso_handle` 代表的地址——`#dsohandle`、`os_log`、`__cxa_atexit` 的第三个参数都用 `adrp; add` 取它；只看节时这类地址落成 `.data(nearestSymbol: nil)`，注解反汇编丢了名字，`symbol(atRuntimeAddress:)` 遇到指向 header 的指针也说不出名字。header 之后、仍不在节里的地址照旧不给。
