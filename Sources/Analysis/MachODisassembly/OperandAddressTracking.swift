@@ -28,6 +28,16 @@ struct CapstoneAddressOperands {
     let scalesByVectorLength: Bool
 }
 
+/// The address one instruction's operands make, as ``OperandAddressTracking``
+/// works it out.
+struct TrackedOperandAddress {
+    let address: UInt64
+    let role: OperandAddress.Role
+    /// Whether a string literal lying at the address names it: not for an
+    /// address built by subtracting.
+    var mayNameAString = true
+}
+
 /// Works out, instruction by instruction, the address each one's operands
 /// make, with the scanner's register rules (`ReferenceScanner.scanFunction`):
 /// the same ``RegisterFile``, the same instructions read by hand to decide
@@ -52,6 +62,11 @@ struct CapstoneAddressOperands {
 /// there (`.store`), by the same rule; it changes no register the tracking
 /// follows except a base it writes back, which the scanner's rule for every
 /// other instruction forgets (`RegisterFile.forgetRegistersWritten(by:)`).
+///
+/// An address built by subtracting names no string, by the scanner's rule
+/// (`ReferenceScanner`'s `noteAddress`): Swift keeps a large string literal
+/// as its address less 32, which may lie in another string, and the `add`
+/// before has named the literal already.
 struct OperandAddressTracking {
     /// The mnemonics of the loads whose base register plus displacement is
     /// the address read. Prefetches and the atomics that read and write at
@@ -109,26 +124,26 @@ struct OperandAddressTracking {
     /// order, except those in a data-in-code range, which the scanner steps
     /// over too; `operands` is `nil` for a word Capstone did not decode,
     /// which still writes registers but makes no address.
-    mutating func step(word: UInt32, at address: UInt64, operands: CapstoneAddressOperands?) -> (address: UInt64, role: OperandAddress.Role)? {
+    mutating func step(word: UInt32, at address: UInt64, operands: CapstoneAddressOperands?) -> TrackedOperandAddress? {
         enter(address, afterTransfer: previousInstructionTransfers)
         previousInstructionTransfers = false
 
         if ARM64InstructionWord.callTarget(word, at: address) != nil {
             registers.clobberCallerSavedRegisters()
-            return operands.flatMap(Self.immediateAddress).map { ($0, .callTarget) }
+            return operands.flatMap(Self.immediateAddress).map { TrackedOperandAddress(address: $0, role: .callTarget) }
         } else if let target = ARM64InstructionWord.branchTarget(word, at: address) {
             previousInstructionTransfers = true
             if target >= start, target < end, target > address { carry(to: target) }
-            return operands.flatMap(Self.immediateAddress).map { ($0, .branchTarget) }
+            return operands.flatMap(Self.immediateAddress).map { TrackedOperandAddress(address: $0, role: .branchTarget) }
         } else if let materialization = ARM64InstructionWord.addressMaterialization(word, at: address) {
             let builtAddress = operands.flatMap(Self.immediateAddress) ?? materialization.address
             registers.setAddress(builtAddress, of: materialization.destination)
             guard operands != nil, !materialization.isPageAddress else { return nil }
-            return (builtAddress, .materialized)
+            return TrackedOperandAddress(address: builtAddress, role: .materialized)
         } else if let arithmetic = ARM64InstructionWord.addImmediate(word) {
             registers.add(arithmetic.addend, to: arithmetic.source, into: arithmetic.destination)
             guard operands != nil else { return nil }
-            return registers.builtAddress(of: arithmetic.destination).map { ($0, .materialized) }
+            return registers.builtAddress(of: arithmetic.destination).map { TrackedOperandAddress(address: $0, role: .materialized, mayNameAString: arithmetic.addend >= 0) }
         } else if let load = ARM64InstructionWord.load(word) {
             // Read before the load overwrites its base, as `ldr x8, [x8]` does.
             let read = memoryAddress(of: word, operands: operands)
@@ -156,7 +171,7 @@ struct OperandAddressTracking {
             return nil
         } else if let target = ARM64InstructionWord.conditionalBranchTarget(word, at: address) {
             if target >= start, target < end, target > address { carry(to: target) }
-            return operands.flatMap(Self.immediateAddress).map { ($0, .branchTarget) }
+            return operands.flatMap(Self.immediateAddress).map { TrackedOperandAddress(address: $0, role: .branchTarget) }
         } else if ARM64InstructionWord.isReturn(word) {
             previousInstructionTransfers = true
             return nil
@@ -176,10 +191,10 @@ struct OperandAddressTracking {
     /// the base register's built address plus the displacement — the base
     /// alone when post-indexed. Nothing for a base the registers do not know,
     /// for an index register, or for an access counted in vector lengths.
-    private func memoryAddress(of word: UInt32, operands: CapstoneAddressOperands?) -> (address: UInt64, role: OperandAddress.Role)? {
+    private func memoryAddress(of word: UInt32, operands: CapstoneAddressOperands?) -> TrackedOperandAddress? {
         guard let operands, let memory = operands.memory else { return nil }
         if !memory.hasBase, !memory.hasIndex {
-            return (UInt64(bitPattern: memory.displacement), .literalLoad)
+            return TrackedOperandAddress(address: UInt64(bitPattern: memory.displacement), role: .literalLoad)
         }
         guard memory.hasBase, !memory.hasIndex, !operands.scalesByVectorLength else { return nil }
         let role: OperandAddress.Role
@@ -194,7 +209,7 @@ struct OperandAddressTracking {
         let base = Int((word >> 5) & 0x1F)
         guard let baseAddress = registers.builtAddress(of: base) else { return nil }
         let address = operands.isPostIndex ? baseAddress : ARM64InstructionWord.adding(memory.displacement, to: baseAddress)
-        return (address, role)
+        return TrackedOperandAddress(address: address, role: role)
     }
 
     // MARK: - Branches

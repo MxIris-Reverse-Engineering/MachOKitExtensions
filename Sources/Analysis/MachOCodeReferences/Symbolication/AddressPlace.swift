@@ -48,8 +48,12 @@ extension CodeImageSet {
     /// files each keep their own, so two of them may share one — the first
     /// image holding the address is taken, unless `imageIndex` names one.
     /// `slotSectionNames` lists the sections, besides the GOT and the lazy
-    /// pointers, a language layer reads as pointer slots.
-    @_spi(Internals) public func place(ofUnslid address: UInt64, inImageAt requestedImageIndex: Int? = nil, slotSectionNames: Set<String> = []) -> AddressPlace {
+    /// pointers, a language layer reads as pointer slots. Without
+    /// `mayNameAString`, an address among string literals reads as data, not
+    /// as the string there — the scanner's rule for an address code builds by
+    /// subtracting (`ReferenceScanner`'s `noteAddress`): Swift keeps a large
+    /// string literal as its address less 32, which may lie in another string.
+    @_spi(Internals) public func place(ofUnslid address: UInt64, inImageAt requestedImageIndex: Int? = nil, slotSectionNames: Set<String> = [], mayNameAString: Bool = true) -> AddressPlace {
         guard let imageIndex = requestedImageIndex ?? imageIndex(holdingUnslid: address) else {
             return placeOutsideEveryImage(unslid: address)
         }
@@ -75,7 +79,7 @@ extension CodeImageSet {
             return place(.trampoline(hops: [stubAddress], target: resolved.target))
         }
         if let section {
-            if section.flags.type == .cstring_literals || section.sectionName == "__cfstring" {
+            if mayNameAString, section.flags.type == .cstring_literals || section.sectionName == "__cfstring" {
                 if let literal = stringLiteral(at: address, in: table) { return place(.string(literal)) }
             }
             if Self.languageFreeSlotSectionNames.contains(section.sectionName) || slotSectionNames.contains(section.sectionName) {

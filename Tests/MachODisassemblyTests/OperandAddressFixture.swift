@@ -37,10 +37,22 @@ import MachOFixtureSupport
 ///   meet; `mergesAgreeingPaths` builds one address before a branch that skips
 ///   an instruction; `loadsInALoop` builds one address before a loop and loads
 ///   through it at the loop's head.
+/// - `buildsSwiftStringObject` builds ``swiftLiteral``'s address with `add`,
+///   then that address less 32 with `sub` — how Swift keeps a large string
+///   literal — where ``stringBelowSwiftLiteral`` starts; then builds that
+///   string's own address with `add`, and subtracts once more.
 enum OperandAddressFixture {
     static let isSupported = DisassemblyFixture.isSupported
 
     static let greeting = "hello, disassembly"
+
+    /// The C string `buildsSwiftStringObject` builds the address of, then
+    /// subtracts 32 from.
+    static let swiftLiteral = "a large Swift string literal"
+
+    /// A C string 32 bytes long with its terminator, laid right below
+    /// ``swiftLiteral``: it starts where the literal's address less 32 lies.
+    static let stringBelowSwiftLiteral = "the C string 32 bytes before it"
 
     static let assembly = """
         .section __TEXT,__text,regular,pure_instructions
@@ -195,9 +207,24 @@ enum OperandAddressFixture {
         cbnz x0, 1b
         ret
 
+        .globl _buildsSwiftStringObject
+        .p2align 2
+    _buildsSwiftStringObject:
+        adrp x8, Lswift_literal@PAGE
+        add x8, x8, Lswift_literal@PAGEOFF
+        sub x0, x8, #0x20
+        adrp x9, Lbelow_swift_literal@PAGE
+        add x9, x9, Lbelow_swift_literal@PAGEOFF
+        sub x1, x8, #0x20
+        ret
+
         .section __TEXT,__cstring,cstring_literals
     Lgreeting:
         .asciz "\(greeting)"
+    Lbelow_swift_literal:
+        .asciz "\(stringBelowSwiftLiteral)"
+    Lswift_literal:
+        .asciz "\(swiftLiteral)"
 
         .section __DATA,__data
         .p2align 3

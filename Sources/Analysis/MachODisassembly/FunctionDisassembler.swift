@@ -46,7 +46,8 @@ public enum FunctionDisassemblyError: Error, Sendable, Hashable, CustomStringCon
 /// address `adr` or an `adrp` and its completing `add` build, the address a
 /// load reads — worked out with the cross-reference scanner's register rules
 /// (`OperandAddressTracking`) — and what lies there, as
-/// `CodeImageSet.place(ofUnslid:inImageAt:slotSectionNames:)` tells it.
+/// `CodeImageSet.place(ofUnslid:inImageAt:slotSectionNames:mayNameAString:)`
+/// tells it; an address built by subtracting names no string there.
 ///
 /// A function runs from its start to the table's next start, so the padding
 /// between two functions is printed at the end of the first.
@@ -166,13 +167,17 @@ public struct FunctionDisassembler: Sendable {
         // Every word once, in order: the words of data-in-code ranges are
         // stepped over, as the scanner steps over them.
         var tracking = OperandAddressTracking(start: start, words: words)
-        var places: [UInt64: AddressPlace] = [:]
+        // Kept apart by whether a string may name the place: an address
+        // built by subtracting may be one an `add` builds too, where a
+        // string starts.
+        var places: [PlaceQuery: AddressPlace] = [:]
         for instructionIndex in instructions.indices {
             let instruction = instructions[instructionIndex]
             if table.isInDataInCode(instruction.address) { continue }
             guard let operandAddress = tracking.step(word: instruction.word, at: instruction.address, operands: operandsOfInstructions[instructionIndex]) else { continue }
-            let operandPlace = places[operandAddress.address] ?? self.place(of: operandAddress.address, from: table)
-            places[operandAddress.address] = operandPlace
+            let query = PlaceQuery(address: operandAddress.address, mayNameAString: operandAddress.mayNameAString)
+            let operandPlace = places[query] ?? self.place(of: query, from: table)
+            places[query] = operandPlace
             instructions[instructionIndex] = DecodedInstruction(
                 address: instruction.address,
                 word: instruction.word,
@@ -193,10 +198,17 @@ public struct FunctionDisassembler: Sendable {
     /// other image keeps its own — standalone files, and an image loaded
     /// outside the cache — so an address no segment of such an image holds
     /// is no other image's, though another may hold the same unslid one.
-    private func place(of address: UInt64, from table: ImageFunctionTable) -> AddressPlace {
-        let placeInImage = images.place(ofUnslid: address, inImageAt: table.imageIndex, slotSectionNames: slotSectionNames)
+    private func place(of query: PlaceQuery, from table: ImageFunctionTable) -> AddressPlace {
+        let placeInImage = images.place(ofUnslid: query.address, inImageAt: table.imageIndex, slotSectionNames: slotSectionNames, mayNameAString: query.mayNameAString)
         guard case .unmapped = placeInImage.content, table.image.isInSharedCache else { return placeInImage }
-        return images.place(ofUnslid: address, slotSectionNames: slotSectionNames)
+        return images.place(ofUnslid: query.address, slotSectionNames: slotSectionNames, mayNameAString: query.mayNameAString)
+    }
+
+    /// An address whose place is asked, and whether a string lying there may
+    /// name it (``TrackedOperandAddress/mayNameAString``).
+    private struct PlaceQuery: Hashable {
+        let address: UInt64
+        let mayNameAString: Bool
     }
 
     /// Whether `images` holds `image` at `imageIndex`. A `CodeImage` has no

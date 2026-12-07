@@ -307,6 +307,40 @@ struct OperandAddressTrackingTests {
         #expect(variableLoad.place.sectionName == "__data")
     }
 
+    /// An address built by subtracting names no string, by the scanner's
+    /// rule: Swift keeps a large string literal as its address less 32,
+    /// which may lie in another string, and the `add` before has named the
+    /// literal. A string starting at that same address, built with `add`,
+    /// is still named — whichever of the two the function reaches first.
+    @Test func aSubtractedAddressNamesNoString() throws {
+        let function = try Self.disassemble("_buildsSwiftStringObject")
+        let literal = try #require(try function.instruction(at: 4).operandAddress)
+        let stringBelow = try #require(try function.instruction(at: 16).operandAddress)
+        try #require(stringBelow.address == literal.address - 32, "the fixture lays the 32-byte string right below the literal")
+
+        guard case .string(.cString(let literalCharacters)) = literal.place.content else {
+            Issue.record("the literal's address lies in no string: \(literal.place.content)")
+            return
+        }
+        #expect(literalCharacters == OperandAddressFixture.swiftLiteral)
+
+        for offset: UInt64 in [8, 20] {
+            let stringObject = try #require(try function.instruction(at: offset).operandAddress)
+            #expect(stringObject.role == .materialized)
+            #expect(stringObject.address == stringBelow.address)
+            guard case .data = stringObject.place.content else {
+                Issue.record("the address subtracted at +\(offset) reads as \(stringObject.place.content)")
+                continue
+            }
+        }
+
+        guard case .string(.cString(let characters)) = stringBelow.place.content else {
+            Issue.record("the string below the literal, built with add, reads as \(stringBelow.place.content)")
+            return
+        }
+        #expect(characters == OperandAddressFixture.stringBelowSwiftLiteral)
+    }
+
     /// A section the core does not know holds slots reads as data, and as
     /// slots once a language layer names it.
     @Test func aLanguageLayersSlotSectionsReadAsSlots() throws {
