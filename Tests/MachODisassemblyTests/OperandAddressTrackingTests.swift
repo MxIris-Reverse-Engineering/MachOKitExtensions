@@ -310,8 +310,9 @@ struct OperandAddressTrackingTests {
     /// An address built by subtracting names no string, by the scanner's
     /// rule: Swift keeps a large string literal as its address less 32,
     /// which may lie in another string, and the `add` before has named the
-    /// literal. A string starting at that same address, built with `add`,
-    /// is still named — whichever of the two the function reaches first.
+    /// literal. Nor does the symbol opening the string section name it. A
+    /// string starting at that same address, built with `add`, is still
+    /// named — whichever of the two the function reaches first.
     @Test func aSubtractedAddressNamesNoString() throws {
         let function = try Self.disassemble("_buildsSwiftStringObject")
         let literal = try #require(try function.instruction(at: 4).operandAddress)
@@ -328,7 +329,7 @@ struct OperandAddressTrackingTests {
             let stringObject = try #require(try function.instruction(at: offset).operandAddress)
             #expect(stringObject.role == .materialized)
             #expect(stringObject.address == stringBelow.address)
-            guard case .data = stringObject.place.content else {
+            guard case .data(nearestSymbol: .none) = stringObject.place.content else {
                 Issue.record("the address subtracted at +\(offset) reads as \(stringObject.place.content)")
                 continue
             }

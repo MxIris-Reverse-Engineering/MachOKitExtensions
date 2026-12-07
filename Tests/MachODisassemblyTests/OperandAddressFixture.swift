@@ -40,7 +40,9 @@ import MachOFixtureSupport
 /// - `buildsSwiftStringObject` builds ``swiftLiteral``'s address with `add`,
 ///   then that address less 32 with `sub` — how Swift keeps a large string
 ///   literal — where ``stringBelowSwiftLiteral`` starts; then builds that
-///   string's own address with `add`, and subtracts once more.
+///   string's own address with `add`, and subtracts once more. A local
+///   symbol, `_string_section_start`, opens the C string section, as
+///   Foundation's holds one: no symbol there names a string past it.
 enum OperandAddressFixture {
     static let isSupported = DisassemblyFixture.isSupported
 
@@ -219,6 +221,7 @@ enum OperandAddressFixture {
         ret
 
         .section __TEXT,__cstring,cstring_literals
+    _string_section_start:
     Lgreeting:
         .asciz "\(greeting)"
     Lbelow_swift_literal:
