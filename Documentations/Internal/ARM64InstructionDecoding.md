@@ -6,5 +6,5 @@
 - 使用方：本包的 [MachOAddressResolution](MachOAddressResolution.md) 与 [MachOCodeReferences](MachOCodeReferences.md)；MachOSwiftSection 的 `CrossReferenceAnalysis`（Swift 层读元数据访问器的调用点）。
 - 接口都是 `@_spi(Internals) public`，只给这些使用方用，不承诺稳定。
 - 为什么是手写解码器而不是 Capstone：交叉引用要扫整个 cache，手写只认这几种编码，比 Capstone 快 25 到 50 倍；见 MachOSwiftSection 的 [Modules/CrossReferenceAnalysis.md](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Internal/Modules/CrossReferenceAnalysis.md)。
-- 测试在 MachOSwiftSection：`ARM64InstructionDecodingTests` 与 `RegisterFileTests` 拿 Capstone 逐条对照，那边本来就依赖 Capstone，本包不为两组测试多一个大 C 库。
+- 测试在 MachOSwiftSection：`ARM64InstructionDecodingTests` 与 `RegisterFileTests` 拿 Capstone 逐条对照，那边本来就依赖 Capstone，本包当时不为两组测试多一个大 C 库。本包后来因 [MachODisassembly](MachODisassembly.md) 依赖了 swift-capstone，这两组测试没有搬回来。
 - 一条要记住的规则：GOT 桩的载入之后必须紧跟一条经同一寄存器的非调用跳转才算桩；开头是 `adrp; ldr` 的普通函数在前两条指令上和 GOT 桩一模一样（回归测试在 MachOSwiftSection 的 `ARM64TrampolineTests.aFunctionLoadingAGlobalIsNoSlotStub`）。

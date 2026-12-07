@@ -21,5 +21,6 @@
 | [Internal/MachOCodeReferences.md](Internal/MachOCodeReferences.md) | 实现说明：交叉引用与语言无关的核心层——镜像集、函数表、指令扫描、识别器扩展点；接口只开 `Internals` SPI 给 MachOSwiftSection 与 MachOObjCSection，进程内部分只在 Darwin 上有 |
 | [Internal/MachOAddressResolution.md](Internal/MachOAddressResolution.md) | 实现说明：离线读出一次调用落到哪——地址空间、跳板链、指针槽、cache 镜像定位，以及地址口径与槽的解码契约 |
 | [Internal/ARM64InstructionDecoding.md](Internal/ARM64InstructionDecoding.md) | 实现说明：分析要读的几种 A64 编码与跳板形状的手写解码器，为什么不用 Capstone、测试为什么留在 MachOSwiftSection |
+| [Internal/MachODisassembly.md](Internal/MachODisassembly.md) | 实现说明：用 Capstone 解码一个函数（Apple 专有指令、`.long` 的三种来源）、每条指令的地址操作数及其角色、为什么从扫描器复制分支规则、落点先本镜像后全集、`slotSectionNames`；与语言无关，接口只开 `@_spi(Internals)` 给 MachOSwiftSection |
 | [Internal/ReviewAdjudications.md](Internal/ReviewAdjudications.md) | 已裁决清单：审查与体检里判为不修、误报、有意设计的发现，理由与重新判断的条件 |
 | [Reviews/CodebaseAudits/README.md](Reviews/CodebaseAudits/README.md) | 代码库体检账本：模块表、规则检查式与各轮计数、运行记录（各轮报告由它索引） |

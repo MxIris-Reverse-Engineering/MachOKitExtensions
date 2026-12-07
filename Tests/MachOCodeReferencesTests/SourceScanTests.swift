@@ -1,10 +1,10 @@
 import Foundation
 import Testing
 
-/// What `MachOCodeReferences` may and may not spell, checked on its source:
-/// the core knows no language, reads image memory only through
-/// `CrossReferenceMemory`, and strips pointers with the platform's mask. The
-/// language layers that plug into it (MachOObjCSection's
+/// What `MachOCodeReferences` and `MachODisassembly` may and may not spell,
+/// checked on their source: they know no language, read image memory only
+/// through `CrossReferenceMemory`, and strip pointers with the platform's
+/// mask. The language layers that plug into the core (MachOObjCSection's
 /// `ObjCCodeReferences`, MachOSwiftSection's `CrossReferenceAnalysis`) keep
 /// scans of their own.
 @Suite
@@ -73,6 +73,14 @@ struct SourceScanTests {
 
     // MARK: - The scans themselves
 
+    /// The disassembly is held to the core's rules: it reads the core's
+    /// function tables and image memory, and knows no language either.
+    @Test func theScansReadTheDisassembly() throws {
+        let fileNames = try Self.moduleSourceFiles().map(\.lastPathComponent)
+        #expect(fileNames.contains("FunctionDisassembler.swift"))
+        #expect(fileNames.contains("ReferenceScanner.swift"))
+    }
+
     /// The scans must see what they look for, and nothing else — their
     /// silence proves nothing otherwise.
     @Test func theScansDiscriminate() {
@@ -127,19 +135,32 @@ struct SourceScanTests {
         try String(contentsOf: fileURL, encoding: .utf8).components(separatedBy: .newlines).enumerated().map { ($0.offset + 1, $0.element) }
     }
 
-    /// Every Swift file of `Sources/Analysis/MachOCodeReferences`.
+    /// The modules the scans read, each with the fewest Swift files it can
+    /// have: a scan that finds fewer is looking in the wrong place.
+    private static let scannedModules: [(directory: String, minimumFileCount: Int)] = [
+        ("Sources/Analysis/MachOCodeReferences", 15),
+        // Decodes with Capstone and reads through the core's function tables
+        // (MachOSwiftSection proposal function-catalog-and-annotated-disassembly).
+        ("Sources/Analysis/MachODisassembly", 3),
+    ]
+
+    /// Every Swift file of the scanned modules.
     private static func moduleSourceFiles() throws -> [URL] {
-        let moduleDirectory = URL(fileURLWithPath: #filePath)
+        let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()  // MachOCodeReferencesTests
             .deletingLastPathComponent()  // Tests
             .deletingLastPathComponent()  // package root
-            .appendingPathComponent("Sources/Analysis/MachOCodeReferences")
-        let enumerator = try #require(FileManager.default.enumerator(at: moduleDirectory, includingPropertiesForKeys: nil))
         var files: [URL] = []
-        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
-            files.append(fileURL)
+        for module in scannedModules {
+            let moduleDirectory = packageRoot.appendingPathComponent(module.directory)
+            let enumerator = try #require(FileManager.default.enumerator(at: moduleDirectory, includingPropertiesForKeys: nil))
+            var moduleFiles: [URL] = []
+            for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
+                moduleFiles.append(fileURL)
+            }
+            #expect(moduleFiles.count >= module.minimumFileCount, "found only \(moduleFiles.count) sources under \(moduleDirectory.path)")
+            files += moduleFiles
         }
-        #expect(files.count >= 15, "found only \(files.count) sources under \(moduleDirectory.path)")
         return files
     }
 }

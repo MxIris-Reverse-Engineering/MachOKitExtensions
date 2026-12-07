@@ -38,6 +38,7 @@ MachOSwiftSection keeps what is Swift-specific, its Swift symbol index included.
 | `ARM64InstructionDecoding` | Hand decoders for the few A64 encodings MachOSwiftSection's analyses read, and the trampoline shapes the linker and the dyld cache builder emit. Its interface is the `Internals` SPI, for MachOSwiftSection |
 | `MachOAddressResolution` | Where a call from a Mach-O file leads, read offline: an image's address space, the stubs and stub islands on the way, what a pointer slot holds, the cache image an address lies in. `Internals` SPI, for MachOSwiftSection |
 | `MachOCodeReferences` | The language-free core of MachOSwiftSection's cross-reference analysis: image memory, function tables, the instruction scan and the recognizer extension point its Objective-C and Swift layers plug into. `Internals` SPI, for MachOSwiftSection and MachOObjCSection; the analyzer itself is MachOSwiftSection's `CrossReferenceAnalysis` |
+| `MachODisassembly` | One arm64 function decoded with [Capstone](https://www.capstone-engine.org): every word in order, data as `.long`, and for each instruction the address its operands make — a branch target, an `adrp` pair, a load or a store — and what lies there. As language-free as `MachOCodeReferences`, whose function tables it reads. `Internals` SPI, for MachOSwiftSection |
 | `MachOFixtureSupport` | Test support without the testing library, for test targets only: names for the images, files and dyld shared caches tests read (structs a package extends with its own), the slice of a file this process runs (`HostSlice`), images of this process by address or path, `FixtureCompiler`, which builds a small C, C++ or Swift library or executable, from one source file or several, while the tests run, once per process, and `ForwardingReader`, a reader that only forwards |
 | `MachOTestingSupport` | Test support built on Swift Testing, for test targets only: `MachOFixtureTests`, a suite base class that reads one image from its file and as this process loaded it and checks that every reader agrees (`acrossAllReaders`, `acrossAllContexts`); base classes for a file, a loaded image, a dyld shared cache and a file inside Xcode; and `ExclusiveImageAccess`, a trait that serializes every test touching the same image across suites and test targets |
 
@@ -218,7 +219,7 @@ depend on where the sources sit.
 | `Reading` | `MachOReading`, `MachOResolving`, `MachOPointers` |
 | `Images` | `MachOCaches`, `MachODependencies` |
 | `Symbols` | `MachOSymbols`, `CPlusPlusDemangling`, `CPlusPlusSymbols` |
-| `Analysis` | `ARM64InstructionDecoding`, `MachOAddressResolution`, `MachOCodeReferences` |
+| `Analysis` | `ARM64InstructionDecoding`, `MachOAddressResolution`, `MachOCodeReferences`, `MachODisassembly` |
 | `Umbrellas` | `MachOBase`, `MachOFoundation` |
 | `TestSupport` | `MachOFixtureSupport`, `MachOTestingSupport` |
 
@@ -234,7 +235,12 @@ Linux is not supported. Since 3.2.0 the package guards its shared state with the
 `os_unfair_lock` and exists on Apple platforms only; it is used the way the standard library's
 `Mutex` is, without that one's macOS 15 floor. Besides it the package depends on MachOKit,
 [AssociatedObject](https://github.com/p-x9/AssociatedObject) and, for `MachOReading`,
-[swift-fileio](https://github.com/p-x9/swift-fileio). `InProcessContext` and the parts of
+[swift-fileio](https://github.com/p-x9/swift-fileio). `MachODisassembly` alone depends on
+[swift-capstone](https://github.com/MxIris-Reverse-Engineering/swift-capstone), Capstone's Swift
+bindings, and through it on [capstone](https://github.com/MxIris-Reverse-Engineering/capstone),
+the Capstone C library, with its AArch64 backend enabled. SwiftPM resolves the two with the rest
+of the dependencies but compiles them only when a target uses the `MachODisassembly` product;
+every other product builds without them. `InProcessContext` and the parts of
 `MachOCodeReferences` that read this process (`CodeImageSet.inProcess`,
 `InProcessCrossReferenceMemory`) read this process's own Mach-O images.
 
