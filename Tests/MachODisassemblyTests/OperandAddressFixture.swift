@@ -40,9 +40,11 @@ import MachOFixtureSupport
 /// - `buildsSwiftStringObject` builds ``swiftLiteral``'s address with `add`,
 ///   then that address less 32 with `sub` — how Swift keeps a large string
 ///   literal — where ``stringBelowSwiftLiteral`` starts; then builds that
-///   string's own address with `add`, and subtracts once more. A local
-///   symbol, `_string_section_start`, opens the C string section, as
-///   Foundation's holds one: no symbol there names a string past it.
+///   string's own address with `add`, and subtracts once more.
+///
+/// ``greeting`` opens the C string section under a local symbol, `_greeting`,
+/// not an assembler-local label — Foundation's C string section holds such
+/// symbols too, and no symbol among strings names a string past it.
 enum OperandAddressFixture {
     static let isSupported = DisassemblyFixture.isSupported
 
@@ -67,8 +69,8 @@ enum OperandAddressFixture {
         .globl _buildsString
         .p2align 2
     _buildsString:
-        adrp x0, Lgreeting@PAGE
-        add x0, x0, Lgreeting@PAGEOFF
+        adrp x0, _greeting@PAGE
+        add x0, x0, _greeting@PAGEOFF
         ret
 
         .globl _loadsGlobalOffsetTableSlot
@@ -137,11 +139,11 @@ enum OperandAddressFixture {
         .globl _callsClobber
         .p2align 2
     _callsClobber:
-        adrp x8, Lgreeting@PAGE
-        adrp x19, Lgreeting@PAGE
+        adrp x8, _greeting@PAGE
+        adrp x19, _greeting@PAGE
         bl _callee
-        add x8, x8, Lgreeting@PAGEOFF
-        add x19, x19, Lgreeting@PAGEOFF
+        add x8, x8, _greeting@PAGEOFF
+        add x19, x19, _greeting@PAGEOFF
         ret
 
         .globl _buildsAddressWithAdr
@@ -166,11 +168,11 @@ enum OperandAddressFixture {
         .globl _forgetsAfterTransfer
         .p2align 2
     _forgetsAfterTransfer:
-        adrp x8, Lgreeting@PAGE
-        adrp x19, Lgreeting@PAGE
+        adrp x8, _greeting@PAGE
+        adrp x19, _greeting@PAGE
         b _callee
-        add x8, x8, Lgreeting@PAGEOFF
-        add x19, x19, Lgreeting@PAGEOFF
+        add x8, x8, _greeting@PAGEOFF
+        add x19, x19, _greeting@PAGEOFF
         ret
 
         .globl _mergesDisagreeingPaths
@@ -221,8 +223,7 @@ enum OperandAddressFixture {
         ret
 
         .section __TEXT,__cstring,cstring_literals
-    _string_section_start:
-    Lgreeting:
+    _greeting:
         .asciz "\(greeting)"
     Lbelow_swift_literal:
         .asciz "\(stringBelowSwiftLiteral)"
