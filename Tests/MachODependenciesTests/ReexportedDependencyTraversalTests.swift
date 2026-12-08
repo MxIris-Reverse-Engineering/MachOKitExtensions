@@ -82,6 +82,30 @@ struct ReexportedDependencyTraversalTests {
         #expect(bareImageNames.filter { $0 == "libShared" }.count == 1)
         #expect(!closure.unresolvedLoadNames.contains { DependencyLoadName.bareImageName(of: $0) == "libShared" })
     }
+
+    /// The root links `OnlyLinks` before `Reexports`; the first merely links
+    /// `Target`, the second re-exports it. The plain link is met first, so a
+    /// traversal that marked a library visited before deciding whether to
+    /// follow it would lose `Target` there and skip the re-export after it.
+    @Test func aLibraryOneDependencyOnlyLinksIsStillFollowedWhereAnotherReexportsIt() throws {
+        let graph = try LinkThenReexportGraph.build()
+        let rootLoadNames = graph.root.dependencies.map { DependencyLoadName.bareImageName(of: $0.dylib.name) }
+        let onlyLinksIndex = try #require(rootLoadNames.firstIndex(of: "libOnlyLinks"))
+        let reexportsIndex = try #require(rootLoadNames.firstIndex(of: "libReexports"))
+        try #require(onlyLinksIndex < reexportsIndex, "the plain link must be met first: \(rootLoadNames)")
+        let onlyLinksTypes = graph.onlyLinks.dependencies
+            .filter { DependencyLoadName.bareImageName(of: $0.dylib.name) == "libTarget" }
+            .map(\.type)
+        try #require(onlyLinksTypes == [.load], "libOnlyLinks depends on libTarget as \(onlyLinksTypes)")
+        let reexportsTypes = graph.reexports.dependencies
+            .filter { DependencyLoadName.bareImageName(of: $0.dylib.name) == "libTarget" }
+            .map(\.type)
+        try #require(reexportsTypes == [.reexport], "libReexports depends on libTarget as \(reexportsTypes)")
+
+        let closure = DependencyClosure(root: graph.root, searchPaths: graph.searchPaths, traversal: .directAndReexported)
+        let bareImageNames = closure.images.map { DependencyLoadName.bareImageName(of: $0.imagePath) }
+        #expect(bareImageNames == ["libOnlyLinks", "libReexports", "libTarget"])
+    }
 }
 
 // MARK: - Fixtures
@@ -186,6 +210,49 @@ private struct ReexportGraph {
             first: HostSlice.machOFile(at: first),
             second: HostSlice.machOFile(at: second),
             searchPaths: [deep, shared, first, second, hidden, plain].map { DependencySearchPath.machOFile(path: $0.path) }
+        )
+    }
+}
+
+/// Four C libraries: a library linked plainly by the root's first dependency
+/// and re-exported by its second.
+///
+/// ```
+/// Root ── OnlyLinks ── Target
+///      └─ Reexports ══ Target
+/// ```
+private struct LinkThenReexportGraph {
+    let root: MachOFile
+    let onlyLinks: MachOFile
+    let reexports: MachOFile
+    let searchPaths: [DependencySearchPath]
+
+    static func build() throws -> LinkThenReexportGraph {
+        let compiler = FixtureCompiler.shared
+        let target = try compiler.dynamicLibrary(named: "Target", language: .c, source: "int targetValue(void) { return 1; }")
+        let onlyLinks = try compiler.dynamicLibrary(
+            named: "OnlyLinks",
+            language: .c,
+            source: "int targetValue(void);\nint onlyLinksValue(void) { return targetValue(); }",
+            arguments: [target.path]
+        )
+        let reexports = try compiler.dynamicLibrary(
+            named: "Reexports",
+            language: .c,
+            source: "int reexportsValue(void) { return 2; }",
+            arguments: ["-Wl,-reexport_library,\(target.path)"]
+        )
+        let root = try compiler.dynamicLibrary(
+            named: "LinkThenReexportRoot",
+            language: .c,
+            source: "int onlyLinksValue(void);\nint reexportsValue(void);\nint rootValue(void) { return onlyLinksValue() + reexportsValue(); }",
+            arguments: [onlyLinks.path, reexports.path]
+        )
+        return try LinkThenReexportGraph(
+            root: HostSlice.machOFile(at: root),
+            onlyLinks: HostSlice.machOFile(at: onlyLinks),
+            reexports: HostSlice.machOFile(at: reexports),
+            searchPaths: [target, onlyLinks, reexports].map { DependencySearchPath.machOFile(path: $0.path) }
         )
     }
 }
