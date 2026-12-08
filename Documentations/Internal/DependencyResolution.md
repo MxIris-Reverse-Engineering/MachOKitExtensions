@@ -63,10 +63,24 @@ bare name 同时是所有依赖集合的**去重键**：同一个库会被不同
 
 `DependencyClosure(root:traversal:locator:)` 是唯一的遍历实现，两个便利初始化器只是选定位器：`init(root: MachOImage, traversal:)` 与 `init(root: MachOFile, searchPaths:, traversal:)`。
 
-- **`.direct`** 只走 root 自己的 load command；**`.transitive`** BFS 递归。
-- **顺序是契约的一部分**：direct 为 load command 顺序，transitive 为 BFS（root 的直接依赖全部在前）。`SwiftLayout.ImageUniverse` 按这个顺序惰性索引依赖、命中即停；DFS 会把 Foundation 整棵子树排在 root 的第二个 Swift 依赖前面（`DependencyClosureTests.inProcessTransitiveClosureExtendsTheDirectPrefixBreadthFirst` 锁定 direct 是 transitive 的前缀）。
+- **`.direct`** 只走 root 自己的 load command；**`.directAndReexported`** 走 root 的全部依赖，再沿它们的 `LC_REEXPORT_DYLIB` 递归（见下文「三种遍历各给谁用」）；**`.transitive`** BFS 递归全部依赖。
+- **顺序是契约的一部分**：direct 为 load command 顺序；另两种为 BFS，root 的直接依赖按 load command 顺序全部在前，directAndReexported 之后只排被 re-export 进来的库，transitive 之后排下一层的全部依赖。`SwiftLayout.ImageUniverse` 按这个顺序惰性索引依赖、命中即停；DFS 会把 Foundation 整棵子树排在 root 的第二个 Swift 依赖前面（`DependencyClosureTests.inProcessTransitiveClosureExtendsTheDirectPrefixBreadthFirst` 锁定 direct 是 transitive 的前缀）。
 - 按 bare name 去重，root 自身排除（以 root 的 `imagePath` 归一后预置进 visited 集合）；**再按镜像身份去重**（`MachORepresentableWithCache.identifier`，文件是 `LC_UUID` 键）——文件定位器把一个显式文件登记在磁盘路径、install name、bare name 三种拼法下，root 若以两个 load name 链到同一个二进制，只按 bare name 去重会把它收两次（`sameImageReachedUnderTwoLoadNamesIsCollectedOnce` 锁定）。
 - 定位不到的 load name 进 `unresolvedLoadNames`（按遇到顺序，同样按 bare name 去重），遍历继续。`images` 与 `unresolvedLoadNames` 恰好是 root 直接依赖的二分（direct 模式下，`DependencyClosureTests.inProcessDirectClosureResolvesMappedDependencies` 锁定）。
+
+### 三种遍历各给谁用
+
+| 遍历 | 覆盖范围 | 消费者（MachOSwiftSection） | 为什么是这个范围 |
+|---|---|---|---|
+| `.direct` | root 自己的 load command | `SwiftInterfaceBuilderDependencies`（`__C` 归属、TypeIndexing 的依赖清单） | 清单的成本随长度线性增长，见下文「为什么 SwiftInterface 保持 `.direct`」 |
+| `.directAndReexported` | 直接依赖，加上它们 re-export 的库，递归到底 | thunk 读取器的 `DependencyImageResolver`（bind 名查找、按名 opaque 展开；MachOSwiftSection 提案 `outlined-accessor-thunks` 改用） | 正是 dyld 解析 root 的 bind 时会搜的那批镜像 |
+| `.transitive` | 全部依赖的 BFS 闭包 | `SwiftLayout.ImageUniverse`、indexer 的 property-wrapper catalog、`ObjCAncestorResolver` | 字段的类型、父类可以来自依赖的依赖 |
+
+**re-export 为什么要单独一种遍历。** root 里的一个 bind 只记着符号名和一个 dylib ordinal，dyld 解析它时在那个 dylib 的导出里找，找不到就接着找那个 dylib 用 `LC_REEXPORT_DYLIB` re-export 的库，层层下去；root 自己并不链接被 re-export 的库。按名字在一批镜像里查 bind 的消费者因此必须把这些库也算进来，否则凡是实现搬进了被 re-export 的库的符号都查不到。实例是 SwiftUI：从 macOS 15 起它把大部分实现搬进了 SwiftUICore，自己 re-export SwiftUICore、CoreTransferable 与 DeveloperToolsSupport（macOS 27.2 上 `dyld_info -dependents` 可见）。一个只链接 SwiftUI 的客户二进制，`ModifiedContent` 的 metadata accessor、`onChange` 的 opaque 类型描述符这类 bind 都由 SwiftUICore 导出，`.direct` 的清单里只有 SwiftUI，于是一个也查不到。
+
+用 `.transitive` 也能覆盖到，但范围太大：SwiftUI 的传递闭包有几百个镜像，其中多数不是 dyld 会为这个 bind 搜的地方，按名字依次查时可能在不相干的镜像里撞上同名导出，也白白多建索引。`.directAndReexported` 在根之外只跟 `type == .reexport` 的依赖，范围与 dyld 的搜索一致。查找仍是按名字在这批镜像里依次找，不按 bind 的 ordinal 精确解析——ordinal 只指向 root 的直接依赖之一，再往下的 re-export 链 dyld 也是逐个搜。
+
+实现上，根之外的依赖先按种类过滤、再做 bare name 去重：一个镜像只普通链接、另一个镜像 re-export 的库，不会因为先被前者遇到而被标为已访问。被两个库 re-export 的同一个库只收一次（`ReexportedDependencyTraversalTests.aLibraryReexportedTwiceIsCollectedOnce`）。
 
 **`SharedDependencyClosure<MachO>`**（2026-09-21）：包一个 `() -> DependencyClosure` 的求值，首次读 `closure` 时求值一次、锁保护、之后直接返回。给同一个 root 的多个惰性消费者用——indexer 里 property-wrapper catalog 与 ObjC 祖先解析器各自都在第一次跨镜像查询时才要闭包，各自建就是各自把搜索路径里的 cache 整扫一遍。求值闭包里可以顺手派发 `searchPathLoadFailures`（indexer 就是这么做的），本模块自己仍不派发。
 
@@ -99,6 +113,7 @@ providerDependencies.unresolvedLoadNames // 精确报告解析不到的依赖
 - `Tests/MachODependenciesTests/SharedDyldCacheOpeningTests.swift` — 两个按同一路径搜索宿主 cache 的定位器拿到同一份打开；子进程里压到 256 个描述符后六个定位器都能定位到镜像；没人持有之后这份打开会被释放（子进程里跑，不受别的测试干扰）。
 - `Tests/MachODependenciesTests/SharedMachOFileOpeningTests.swift` — 两个把同一个文件列为显式搜索路径的定位器拿到同一个 `MachOFile`；子进程里压到 256 个描述符后 300 个同时存活的定位器都能定位到它；没人持有之后会释放、再查会重新打开。用的是 `/usr/bin/curl` 的临时拷贝，别的套件不会持有同一个文件。
 - `Tests/MachODependenciesTests/CacheRootDependencyClosureTests.swift` — cache 里的 root 在自己的 cache 里找依赖（按 `LC_UUID` 认出找到的是 15.5 的 Foundation，前提是宿主的 Foundation 是另一个构建），两种打开方式各一例；点名同一个 cache 时用的仍是 root 来自的那个实例。没有归档的 15.5 cache 时跳过。
+- `Tests/MachODependenciesTests/ReexportedDependencyTraversalTests.swift` — 一个现编的、只链接 SwiftUI 的 Swift dylib 经 `.directAndReexported` 收到 SwiftUICore、CoreTransferable 与 DeveloperToolsSupport，且排在全部直接依赖之后，`.direct` 不收（无宿主 cache 时跳过）；一组现编的 C 库钉住顺序（直接依赖在前、re-export 的按 BFS 在后、普通链接的不跟）和被两个库 re-export 的库只收一次。
 - MachOSwiftSection `Tests/SwiftLayoutTests/CacheRootDependencyLayoutTests.swift` — 端到端：15.5 cache 里 SwiftUICore 的闭包把 `Foundation.URL` 算成 24 字节。
 - MachOSwiftSection `Tests/SwiftInterfaceTests/ObjCMemberRecoveryTests.swift` — 端到端：独立文件的 ObjC 祖先链经闭包走到 libobjc 的 `NSObject`。
 - MachOSwiftSection `Tests/SwiftInterfaceTests/SwiftInterfaceBuilderDependenciesTests.swift` — 薄包装的 direct 语义、image 版非空回归、`init(closure:)` 保留调用方遍历。
@@ -107,7 +122,7 @@ providerDependencies.unresolvedLoadNames // 精确报告解析不到的依赖
 ## 已知边界
 
 - `@rpath` 等不展开（见 §1）。
-- 依赖种类不过滤：load / weak / reexport / upward / lazy 全收。
+- 依赖种类不过滤：load / weak / reexport / upward / lazy 全收；唯一的例外是 `.directAndReexported` 在根之外只跟 reexport。
 - cache 的 bare name 兜底对多点 leaf 名（`libc++.1.dylib`）只能给最差 rank。
 - 平台守卫只看 cache 镜像；一个 x86_64 时代的模拟器 root 只有 `LC_VERSION_MIN_IPHONEOS`，推成 `.iOS`，会与真机 cache 相容——历史格式的边角，未处理。
 - 本包没有 CI，`MachODependenciesTests` 在本地全量跑。

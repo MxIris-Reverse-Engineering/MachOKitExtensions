@@ -6,20 +6,47 @@ import MachOKitExtensions
 public enum DependencyTraversal: Sendable, Hashable {
     /// Only the root's own `LC_LOAD_DYLIB`-family entries.
     case direct
+    /// The root's own dependencies, and every library one of them re-exports
+    /// (`LC_REEXPORT_DYLIB`), recursively — the images dyld searches when it
+    /// resolves one of the root's binds. A framework that moved its
+    /// implementation into a re-exported library (SwiftUI and SwiftUICore)
+    /// exports nothing under its own name for those symbols, so a lookup by
+    /// name over the direct dependencies alone misses them.
+    ///
+    /// The direct dependencies come first, in load-command order; the
+    /// libraries re-exported into them follow, breadth-first. A library a
+    /// dependency merely links is not followed.
+    case directAndReexported
     /// The root's dependencies, their dependencies, and so on — breadth-first.
     case transitive
+
+    /// Whether the traversal follows `dependency` of an image it reached:
+    /// every dependency of the root, and beyond the root whatever this
+    /// traversal goes on to.
+    fileprivate func follows(_ dependency: DependedDylib, ofRoot isRoot: Bool) -> Bool {
+        if isRoot { return true }
+        switch self {
+        case .direct: return false
+        case .directAndReexported: return dependency.type == .reexport
+        case .transitive: return true
+        }
+    }
 }
 
 /// The dependency images of a root binary, resolved through a
 /// `DependencyLocating` strategy.
 ///
 /// `images` is in **resolution order**: the load-command order for a direct
-/// traversal, breadth-first for a transitive one (the root's direct
-/// dependencies first, then theirs, …). The order is part of the contract, not
-/// an implementation detail — a consumer that indexes dependencies lazily
-/// (`SwiftLayout.ImageUniverse`) folds them in this order and stops at the
-/// first hit, and depth-first would put Foundation's whole subtree ahead of the
-/// root's own second Swift dependency.
+/// traversal, breadth-first for the other two (the root's direct dependencies
+/// first, in load-command order, then what the next level adds — every
+/// dependency of theirs for a transitive traversal, only the libraries they
+/// re-export for `directAndReexported`, and so on). The order is part of the
+/// contract, not an implementation detail — a consumer that indexes
+/// dependencies lazily (`SwiftLayout.ImageUniverse`) folds them in this order
+/// and stops at the first hit, and depth-first would put Foundation's whole
+/// subtree ahead of the root's own second Swift dependency. A consumer looking
+/// a bound symbol up by name over `directAndReexported` likewise tries the
+/// libraries the root names before the ones they re-export.
 ///
 /// Images are deduplicated twice: by bare image name (`DependencyLoadName`),
 /// never by load-name spelling, and by image identity
@@ -56,11 +83,15 @@ public struct DependencyClosure<MachO: MachORepresentableWithCache>: Sendable {
         var images: [MachO] = []
         var unresolvedLoadNames: [String] = []
         var frontier: [MachO] = [root]
+        var isRootLevel = true
 
         while !frontier.isEmpty {
             var nextFrontier: [MachO] = []
             for image in frontier {
-                for loadName in image.dependencies.map(\.dylib.name) {
+                // Filtered before the visited check: a library one image only
+                // links must stay unvisited for another that re-exports it.
+                for dependency in image.dependencies where traversal.follows(dependency, ofRoot: isRootLevel) {
+                    let loadName = dependency.dylib.name
                     let bareImageName = DependencyLoadName.bareImageName(of: loadName)
                     guard !bareImageName.isEmpty, visitedBareImageNames.insert(bareImageName).inserted else { continue }
                     guard let dependencyImage = locator.locate(loadName: loadName) else {
@@ -74,7 +105,8 @@ public struct DependencyClosure<MachO: MachORepresentableWithCache>: Sendable {
                     nextFrontier.append(dependencyImage)
                 }
             }
-            frontier = traversal == .transitive ? nextFrontier : []
+            frontier = traversal == .direct ? [] : nextFrontier
+            isRootLevel = false
         }
 
         self.root = root
