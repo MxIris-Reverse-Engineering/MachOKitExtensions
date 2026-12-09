@@ -198,22 +198,40 @@ extension MachOFile {
         cached.storage.memoized(\.dyldInfoBindsByFileOffset) { makeDyldInfoBindsByFileOffset() }
     }
 
+    /// Which of the three LC_DYLD_INFO bind opcode streams a run reads.
+    private enum DyldInfoBindStream {
+        /// Binds dyld applies at load.
+        case normal
+        /// Weak-definition coalescing: by name, from no particular image.
+        case weak
+        /// The `__la_symbol_ptr` slots a stub loads, one self-contained
+        /// record per slot, each ending in `BIND_OPCODE_DONE`; the stream is
+        /// a sequence of such records rather than one run of state.
+        case lazy
+    }
+
     // Interprets the LC_DYLD_INFO(_ONLY) bind opcode streams (the dyld
     // state machine over segment index / segment offset / symbol name /
     // library ordinal / addend) into a file-offset → bind index, so
     // `resolveBind(fileOffset:)` and `resolveSelfBind(fileOffset:)` can answer
     // for pre-chained-fixups binaries exactly like they do for chained ones.
+    //
+    // All three streams go into the one index. The lazy one is read first so
+    // the other two win a slot they share with it, which ld64 never writes:
+    // a lazy slot holds a stub's import, which no other stream binds.
     private func makeDyldInfoBindsByFileOffset() -> [UInt64: DyldInfoBind] {
         guard is64Bit else { return [:] }
         let segmentFileOffsets = segments.map { UInt64($0.fileOffset) }
         let segmentFileSizes = segments.map { UInt64($0.fileSize) }
         let pointerSize: UInt = 8
         var bindsByFileOffset: [UInt64: DyldInfoBind] = [:]
-        let streams: [(operations: BindOperations, isWeak: Bool)] = [
-            bindOperations.map { ($0, false) },
-            weakBindOperations.map { ($0, true) },
+        let streams: [(operations: BindOperations, stream: DyldInfoBindStream)] = [
+            lazyBindOperations.map { ($0, .lazy) },
+            bindOperations.map { ($0, .normal) },
+            weakBindOperations.map { ($0, .weak) },
         ].compactMap { $0 }
-        for (operations, isWeak) in streams {
+        for (operations, stream) in streams {
+            let isWeak = stream == .weak
             // The opcode stream is binary-supplied input (this library
             // analyzes arbitrary third-party files): the segment offset and
             // the repeat count arrive as raw unvalidated ulebs, so every
@@ -280,7 +298,19 @@ extension MachOFile {
                     // targets differently; indexing it here would claim
                     // wrong offsets.
                     break operationLoop
-                case .done, .set_type_imm:
+                case .done:
+                    // In the bind and weak-bind streams only padding
+                    // follows. The lazy stream carries a record per slot, each
+                    // read on its own from dyld's initial state
+                    // (`getLazyBindingInfo`), so nothing of one reaches the next.
+                    if stream == .lazy {
+                        segmentIndex = 0
+                        segmentOffset = 0
+                        symbolName = nil
+                        libraryOrdinal = 0
+                        addend = 0
+                    }
+                case .set_type_imm:
                     break
                 }
             }
