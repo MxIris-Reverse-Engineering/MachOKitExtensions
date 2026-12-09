@@ -69,8 +69,14 @@ import MachOKitExtensions
     /// by the `LC_DYLD_INFO` opcodes, as deployment targets before macOS 12
     /// are — answers in the same accounting: its slot stores the target's
     /// unslid address, less the preferred load address.
+    ///
+    /// The offset may carry a top byte — a Swift string object's pointer has
+    /// its top bit set, which a chained fixup keeps in `high8` — so it is 2^63
+    /// or more and converted by its bit pattern: the conversions add it with
+    /// wrapping arithmetic, which gives back the address with its top byte.
     private func rebaseTarget(ofSlotAtOffset offset: Int) -> UInt64? {
         guard let target = machO.resolveRebase(fileOffset: offset) else { return nil }
-        return machO.cache != nil ? addressSpace.address(forOffset: Int(target)) : addressSpace.address(forHeaderOffset: Int(target))
+        let targetOffset = Int(truncatingIfNeeded: target)
+        return machO.cache != nil ? addressSpace.address(forOffset: targetOffset) : addressSpace.address(forHeaderOffset: targetOffset)
     }
 }
