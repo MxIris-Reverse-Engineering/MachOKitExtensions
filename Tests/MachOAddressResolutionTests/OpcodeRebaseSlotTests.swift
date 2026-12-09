@@ -41,9 +41,9 @@ struct OpcodeRebaseSlotTests {
         let textAddress = try OpcodeRebaseExecutable.textAddress(of: machO)
         #expect(textAddress == 0x1_0000_0000)
         let slotAddress = try OpcodeRebaseExecutable.address(of: slot.slotSymbolName, in: machO) &+ slot.byteOffset
-        let targetAddress = try OpcodeRebaseExecutable.address(of: slot.targetSymbolName, in: machO)
+        let targetAddress = try slot.targetAddress(in: machO)
         let slotOffset = try #require(addressSpace.offset(forAddress: slotAddress))
-        #expect(machO.resolveRebase(fileOffset: slotOffset) == targetAddress - textAddress)
+        #expect(machO.resolveRebase(fileOffset: slotOffset) == targetAddress &- textAddress)
     }
 
     @Test("The slot resolver reads a rebased slot as its target's address", arguments: OpcodeRebaseExecutable.Linking.allCases, OpcodeRebaseExecutable.rebasedSlots)
@@ -51,7 +51,7 @@ struct OpcodeRebaseSlotTests {
         let machO = try OpcodeRebaseExecutable.machOFile(linking: linking)
         let resolver = SlotResolver(machO: machO)
         let slotAddress = try OpcodeRebaseExecutable.address(of: slot.slotSymbolName, in: machO) &+ slot.byteOffset
-        let targetAddress = try OpcodeRebaseExecutable.address(of: slot.targetSymbolName, in: machO)
+        let targetAddress = try slot.targetAddress(in: machO)
         #expect(resolver.content(ofSlotAt: slotAddress) == .address(targetAddress))
         #expect(resolver.rebaseTarget(ofSlotAt: slotAddress) == targetAddress)
     }
@@ -195,19 +195,30 @@ enum OpcodeRebaseExecutable {
     }
 
     /// A slot, `byteOffset` into the global `slotSymbolName`, that points at
-    /// the global `targetSymbolName`.
+    /// the global `targetSymbolName`, with `tag` added to the address.
     struct RebasedSlot: Sendable, CustomTestStringConvertible {
         let slotSymbolName: String
-        let byteOffset: UInt64
+        var byteOffset: UInt64 = 0
         let targetSymbolName: String
+        var tag: UInt64 = 0
 
-        var testDescription: String { "\(slotSymbolName)+\(byteOffset) → \(targetSymbolName)" }
+        /// The unslid address the slot holds once dyld rebases it.
+        func targetAddress(in machO: MachOFile) throws -> UInt64 {
+            try OpcodeRebaseExecutable.address(of: targetSymbolName, in: machO) &+ tag
+        }
+
+        var testDescription: String {
+            "\(slotSymbolName)+\(byteOffset) → \(targetSymbolName)" + (tag == 0 ? "" : " tagged \(String(tag, radix: 16))")
+        }
     }
 
     static let rebasedSlots: [RebasedSlot] = [
-        RebasedSlot(slotSymbolName: "_rebasedDataPointer", byteOffset: 0, targetSymbolName: "_rebaseTargetValue"),
-        RebasedSlot(slotSymbolName: "_rebasedFunctionPointers", byteOffset: 0, targetSymbolName: "_rebaseTargetFunction"),
+        RebasedSlot(slotSymbolName: "_rebasedDataPointer", targetSymbolName: "_rebaseTargetValue"),
+        RebasedSlot(slotSymbolName: "_rebasedFunctionPointers", targetSymbolName: "_rebaseTargetFunction"),
         RebasedSlot(slotSymbolName: "_rebasedFunctionPointers", byteOffset: 8, targetSymbolName: "_rebaseTargetFunction"),
+        // The top bit set, as a Swift string object's pointer carries it: a
+        // chained fixup keeps it in `high8`, an opcode-rebased slot in place.
+        RebasedSlot(slotSymbolName: "_taggedDataPointer", targetSymbolName: "_rebaseTargetValue", tag: 0x8000_0000_0000_0000),
     ]
 
     static let notAPointerSymbolName = "_notAPointer"
@@ -218,11 +229,12 @@ enum OpcodeRebaseExecutable {
 
     int *rebasedDataPointer = &rebaseTargetValue;
     int (*rebasedFunctionPointers[2])(void) = { rebaseTargetFunction, rebaseTargetFunction };
+    char *taggedDataPointer = (char *)&rebaseTargetValue + 0x8000000000000000ULL;
     /* Looks like an address of the image, and is no pointer. */
     unsigned long long notAPointer = 0x100004000ULL;
 
     int main(void) {
-        return *rebasedDataPointer + rebasedFunctionPointers[1]() + (int)notAPointer;
+        return *rebasedDataPointer + rebasedFunctionPointers[1]() + (int)notAPointer + (int)(unsigned long long)taggedDataPointer;
     }
     """
 
