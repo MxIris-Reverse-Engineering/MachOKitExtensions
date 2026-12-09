@@ -4,8 +4,10 @@ import MachOKitExtensions
 
 /// What a pointer slot of a Mach-O file holds, decoded from the file's
 /// fixups rather than read as it stands: in a file, a slot holds a chained
-/// fixup or a cache-relative rebase, which dyld turns into an address only
-/// when it loads the image.
+/// fixup, a cache-relative rebase or — listed by the `LC_DYLD_INFO` rebase
+/// and bind opcodes — an unslid address or nothing, which dyld turns into an
+/// address only when it loads the image. A slot no fixup lists holds no
+/// pointer and answers `nil`.
 ///
 /// One question for every kind of slot — a GOT or auth GOT slot, an
 /// Objective-C selector, class, superclass or protocol reference, an ivar
@@ -64,10 +66,17 @@ import MachOKitExtensions
     /// 0x100000000, and read as an address the target pointed 4 GiB low (the
     /// accessor-thunk reader took it so until the offline cross references
     /// read a whole app). A standalone file without chained fixups — rebased
-    /// by opcodes, as older deployment targets are — is not
-    /// decoded: MachOKitExtensions answers nothing for its slots.
+    /// by the `LC_DYLD_INFO` opcodes, as deployment targets before macOS 12
+    /// are — answers in the same accounting: its slot stores the target's
+    /// unslid address, less the preferred load address.
+    ///
+    /// The offset may carry a top byte — a Swift string object's pointer has
+    /// its top bit set, which a chained fixup keeps in `high8` — so it is 2^63
+    /// or more and converted by its bit pattern: the conversions add it with
+    /// wrapping arithmetic, which gives back the address with its top byte.
     private func rebaseTarget(ofSlotAtOffset offset: Int) -> UInt64? {
         guard let target = machO.resolveRebase(fileOffset: offset) else { return nil }
-        return machO.cache != nil ? addressSpace.address(forOffset: Int(target)) : addressSpace.address(forHeaderOffset: Int(target))
+        let targetOffset = Int(truncatingIfNeeded: target)
+        return machO.cache != nil ? addressSpace.address(forOffset: targetOffset) : addressSpace.address(forHeaderOffset: targetOffset)
     }
 }

@@ -66,7 +66,7 @@ import MachOKitExtensions
         fileprivate let cache: FullDyldCache?
         fileprivate let subcaches: [DyldCache]
         fileprivate let sharedRegionStart: UInt64
-        fileprivate let files: [(file: MachOFile, slide: Int, slots: SlotResolver, hasChainedFixups: Bool)]
+        fileprivate let files: [(file: MachOFile, slide: Int, slots: SlotResolver)]
         /// Every symbol the standalone files export, at its address in the
         /// analyzer's address space.
         fileprivate let exportedAddressesByName: [String: UInt]
@@ -75,7 +75,7 @@ import MachOKitExtensions
             regions: [Region],
             cache: FullDyldCache?,
             subcaches: [DyldCache],
-            files: [(file: MachOFile, slide: Int, slots: SlotResolver, hasChainedFixups: Bool)],
+            files: [(file: MachOFile, slide: Int, slots: SlotResolver)],
             exportedAddressesByName: [String: UInt]
         ) {
             let buffer = UnsafeMutableBufferPointer<Region>.allocate(capacity: regions.count)
@@ -146,11 +146,10 @@ import MachOKitExtensions
     /// addresses, reads.
     @_spi(Internals) public static func storage(files: [(file: MachOFile, slide: Int)]) -> Storage {
         var regions: [Region] = []
-        var standaloneFiles: [(file: MachOFile, slide: Int, slots: SlotResolver, hasChainedFixups: Bool)] = []
+        var standaloneFiles: [(file: MachOFile, slide: Int, slots: SlotResolver)] = []
         var exportedAddressesByName: [String: UInt] = [:]
         for (fileIndex, (file, slide)) in files.enumerated() {
-            let hasChainedFixups = file.loadCommands.contains { if case .dyldChainedFixups = $0 { true } else { false } }
-            standaloneFiles.append((file, slide, SlotResolver(machO: file), hasChainedFixups))
+            standaloneFiles.append((file, slide, SlotResolver(machO: file)))
             let fileBytes = file.fileBytes
             guard let base = fileBytes.baseAddress else { continue }
             // A fat file's slice starts at `headerStartOffset`; segment file
@@ -229,11 +228,10 @@ import MachOKitExtensions
             if let exported = storage.exportedAddressesByName[name] { return .address(exported) }
             return .importedSymbol(name)
         case nil:
-            if raw == 0 { return .address(0) }
-            // Rebased by opcodes rather than chained fixups: the slot holds
-            // the target's address itself, which dyld only slides.
-            guard !standaloneFile.hasChainedFixups else { return nil }
-            return .address(UInt(bitPattern: Int(bitPattern: UInt(raw)) &+ standaloneFile.slide))
+            // No fixup covers the slot — chained or listed by the rebase and
+            // bind opcodes alike: a null pointer, or data that is no pointer,
+            // whatever it stores.
+            return raw == 0 ? .address(0) : nil
         }
     }
 

@@ -1,5 +1,5 @@
 import Foundation
-import MachOKit
+@_spi(Support) import MachOKit
 
 extension MachOFile {
     public func cache(for address: UInt64) -> DyldCache? {
@@ -46,13 +46,20 @@ extension MachOFile {
 
     // Resolves the rebase operation at the specified file offset within the given MachO file.
     //
-    // This function determines if the rebase operation can be resolved from the provided file offset
-    // in the MachO file. If the MachO file is loaded from a Dyld shared cache, the rebase is resolved
-    // using the cache information. Otherwise, it directly resolves the rebase using the MachO file.
+    // A file read out of a dyld shared cache answers through the cache's
+    // pointer format, as the target minus the shared region's start. A
+    // standalone file answers the target's offset from its preferred load
+    // address (its `__TEXT` address) — what a chained fixup stores — whether
+    // its fixups are chained or, as in a file linked for macOS 11 or earlier,
+    // described by the LC_DYLD_INFO(_ONLY) rebase opcode stream. In the
+    // latter a slot holds its target's unslid address, so the answer is that
+    // address less the preferred load address, as dyld computes it.
+    //
+    // Only a slot a fixup lists answers: any other offset, a non-pointer
+    // rebase (`REBASE_TYPE_TEXT_*`) and a slot that stores 0 answer `nil`.
     //
     // - Parameters:
-    //   - fileOffset: The offset in the file where the rebase operation occurs.
-    //   - machO: The `MachOFile` object representing the MachO file to resolve rebases from.
+    //   - fileOffset: The offset of the slot from the Mach-O header.
     // - Returns: The resolved rebase value as a `UInt64`, or `nil` if the rebase cannot be resolved.
     //
     // A resolved slot is remembered in the file's cache storage, which grows
@@ -78,11 +85,116 @@ extension MachOFile {
             return nil
         }
 
+        guard cached.dyldChainedFixups != nil else {
+            // Legacy binaries (deployment target < macOS 12 / iOS 16) carry
+            // no chained fixups; their rebased slots are listed only by the
+            // LC_DYLD_INFO(_ONLY) rebase opcode stream.
+            return dyldInfoRebaseTargetsByFileOffset[offset]
+        }
         if let resolved = cached.resolveOptionalRebase(at: offset) {
             cached.storage.memoize(resolved, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
             return resolved
         }
         return nil
+    }
+
+    // Built once per `MachOFile` instance and kept in its cache storage, so
+    // threads that resolve rebases in a fresh file together all read the
+    // index the first of them stored.
+    private var dyldInfoRebaseTargetsByFileOffset: [UInt64: UInt64] {
+        cached.storage.memoized(\.dyldInfoRebaseTargetsByFileOffset) { makeDyldInfoRebaseTargetsByFileOffset() }
+    }
+
+    // Interprets the LC_DYLD_INFO(_ONLY) rebase opcode stream (dyld's state
+    // machine over type / segment index / segment offset, `RebaseOpcodes::
+    // forEachRebase`) into a file-offset → target index, the target being
+    // what `resolveRebase(fileOffset:)` answers for a chained fixup: the
+    // offset from the preferred load address. dyld computes it the same way,
+    // the stored address less the preferred load address
+    // (`forEachRebaseLocation`).
+    //
+    // The stream is binary-supplied input, read as dyld validates it
+    // (`RebaseOpcodes::valid`): a slot before any segment is set, in a
+    // segment the load commands do not have, or not wholly inside its
+    // segment's file contents is never recorded, and a repeat run stops at
+    // the segment's end — a hostile 2^40 count would otherwise spin. Only a
+    // `REBASE_TYPE_POINTER` slot is recorded, and no slot before a type is
+    // set, which is dyld's initial state; the 32-bit text rebases of i386
+    // are not pointers. A 32-bit file is not indexed, as for binds.
+    private func makeDyldInfoRebaseTargetsByFileOffset() -> [UInt64: UInt64] {
+        guard is64Bit, let operations = rebaseOperations else { return [:] }
+        // The load command's fields as they stand, not MachOKit's `Int`
+        // accessors, which trap on a malformed binary's value of 2^63 or more.
+        let segments = segments64
+        guard let textSegment = segments.first(where: { $0.segmentName == "__TEXT" }) else { return [:] }
+        let preferredLoadAddress = UInt64(textSegment.layout.vmaddr)
+        let segmentFileOffsets = segments.map { UInt64($0.layout.fileoff) }
+        let segmentFileSizes = segments.map { UInt64($0.layout.filesize) }
+        let fileBytes = self.fileBytes
+        let sliceStart = UInt64(headerStartOffset)
+        let pointerSize: UInt = 8
+        var targetsByFileOffset: [UInt64: UInt64] = [:]
+        var rebaseType: RebaseType?
+        var segmentIndex: Int?
+        var segmentOffset: UInt = 0
+        // The file offset of the current slot, when the slot lies wholly
+        // inside its segment's file contents.
+        func currentSlotFileOffset() -> UInt64? {
+            guard let segmentIndex, segmentFileOffsets.indices.contains(segmentIndex) else { return nil }
+            let segmentFileSize = segmentFileSizes[segmentIndex]
+            guard segmentFileSize >= UInt64(pointerSize),
+                  UInt64(segmentOffset) <= segmentFileSize - UInt64(pointerSize)
+            else { return nil }
+            return segmentFileOffsets[segmentIndex] &+ UInt64(segmentOffset)
+        }
+        func recordCurrentSlot() {
+            guard rebaseType == .pointer, let slotFileOffset = currentSlotFileOffset() else { return }
+            // The slot's bytes in the mapping, which a load command lying
+            // about the segment's file offset may place past the file.
+            guard case (let position, false) = sliceStart.addingReportingOverflow(slotFileOffset),
+                  case (let end, false) = position.addingReportingOverflow(UInt64(pointerSize)),
+                  end <= UInt64(fileBytes.count)
+            else { return }
+            let stored = fileBytes.loadUnaligned(fromByteOffset: Int(position), as: UInt64.self)
+            // A null slot rebases to nothing, as a chained one does.
+            guard stored != 0 else { return }
+            targetsByFileOffset[slotFileOffset] = stored &- preferredLoadAddress
+        }
+        // Records `count` slots `stride` bytes apart from the current one,
+        // stopping at the segment's end.
+        func recordSlots(count: UInt, advancingBy stride: UInt) {
+            for _ in 0 ..< count {
+                guard currentSlotFileOffset() != nil else { break }
+                recordCurrentSlot()
+                segmentOffset &+= stride
+            }
+        }
+        operationLoop: for operation in operations {
+            switch operation {
+            case .set_type_imm(let type):
+                rebaseType = type
+            case .set_segment_and_offset_uleb(let segment, let offset):
+                segmentIndex = segment
+                segmentOffset = offset
+            case .add_addr_uleb(let offset):
+                // Negative deltas arrive as two's-complement ulebs; the
+                // wrapping addition reproduces dyld's pointer arithmetic.
+                segmentOffset &+= offset
+            case .add_addr_imm_scaled(let scale):
+                segmentOffset &+= scale &* pointerSize
+            case .do_rebase_imm_times(let count), .do_rebase_uleb_times(let count):
+                recordSlots(count: count, advancingBy: pointerSize)
+            case .do_rebase_add_addr_uleb(let offset):
+                recordCurrentSlot()
+                segmentOffset &+= pointerSize &+ offset
+            case .do_rebase_uleb_times_skipping_uleb(let count, let skip):
+                recordSlots(count: count, advancingBy: pointerSize &+ skip)
+            case .done:
+                // Only padding follows.
+                break operationLoop
+            }
+        }
+        return targetsByFileOffset
     }
 
     // Resolves the bind operation at the specified file offset within the given MachO file.

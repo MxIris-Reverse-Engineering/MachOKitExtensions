@@ -24,11 +24,16 @@ final class MachOCacheStorage<Base: MachORepresentable>: Sendable {
 
         var subCacheTable: CacheSlot<DyldCacheSubCacheTable?> = .notComputed
 
-        // MARK: - Legacy binds
+        // MARK: - Legacy fixups
 
         /// The slots `MachOFile`'s LC_DYLD_INFO(_ONLY) bind streams bind, by
         /// file offset.
         var dyldInfoBindsByFileOffset: CacheSlot<[UInt64: MachOFile.DyldInfoBind]> = .notComputed
+
+        /// The targets of the pointer slots `MachOFile`'s LC_DYLD_INFO(_ONLY)
+        /// rebase stream rebases, as offsets from the preferred load address,
+        /// by file offset.
+        var dyldInfoRebaseTargetsByFileOffset: CacheSlot<[UInt64: UInt64]> = .notComputed
 
         // MARK: - Resolved fixups
 
