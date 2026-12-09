@@ -72,7 +72,8 @@ public final class CPlusPlusSymbolIndexStore: Sendable {
     /// The C++ symbols at exactly `offset`, in symbol-table order; empty when
     /// none sits there.
     public func symbols(for offset: Int, in machO: some MachORepresentableWithCache) -> [CPlusPlusSymbol] {
-        guard let storage = storage(in: machO), let rows = storage.sweptSymbols.rowsByOffset[offset] else { return [] }
+        guard let storage = storage(in: machO) else { return [] }
+        let rows = storage.sweptSymbols.rowOffsetTable.rows(atOffset: offset)
         let symbolTable = storage.sweptSymbols.symbolTable
         var demangler = CPlusPlusDemangler()
         return rows.filter { symbolTable.canonicalOffset(atRow: $0) == offset }.compactMap { storage.symbol(atRow: $0, using: &demangler) }
@@ -166,7 +167,7 @@ extension CPlusPlusSymbolIndexStore {
         /// only named by a debug-map entry, which reserves a row but never
         /// files it.
         private static func isDefined(row: UInt32, in sweptSymbols: SweptSymbolTable) -> Bool {
-            sweptSymbols.rowsByOffset[sweptSymbols.symbolTable.canonicalOffset(atRow: row)]?.contains(row) == true
+            sweptSymbols.rowOffsetTable.containsRow(row, atOffset: sweptSymbols.symbolTable.canonicalOffset(atRow: row))
         }
 
         func scopeIndex(of scope: CPlusPlusScope) -> Int? {

@@ -37,10 +37,10 @@ struct CPlusPlusSymbolIndexCensusTests {
                 treeByteCount += record.scope.name.utf8.count + record.scope.baseName.utf8.count + record.scope.qualifiedName.utf8.count
                 treeByteCount += record.childIndices.count * MemoryLayout<Int>.stride + record.memberRows.count * MemoryLayout<UInt32>.stride
             }
-            let offsetIndexByteCount = builtStorage.sweptSymbols.rowsByOffset.count * (MemoryLayout<Int>.stride + MemoryLayout<SymbolRowBucket>.stride)
+            let offsetIndexByteCount = builtStorage.sweptSymbols.rowOffsetTable.retainedByteCount
             let kinds = scopeCountByKind.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
             let unparsedExamples = builtStorage.unparsedRows.prefix(3).map { symbolTable.materializedName(atRow: $0) }
-            censusLines.append("\(label): \(symbolTable.rowCount) C++ rows, \(builtStorage.unparsedRows.count) unparsed (such as \(unparsedExamples)),\(builtStorage.scopes.count) scopes (\(kinds)); built in \(buildDuration); table \(symbolTable.retainedByteCount) bytes (copied names \(symbolTable.privateNameByteCount)), offset index ≥ \(offsetIndexByteCount) bytes, scope tree ≈ \(treeByteCount) bytes")
+            censusLines.append("\(label): \(symbolTable.rowCount) C++ rows, \(builtStorage.unparsedRows.count) unparsed (such as \(unparsedExamples)),\(builtStorage.scopes.count) scopes (\(kinds)); built in \(buildDuration); table \(symbolTable.retainedByteCount) bytes (copied names \(symbolTable.privateNameByteCount)), offset index \(offsetIndexByteCount) bytes, scope tree ≈ \(treeByteCount) bytes")
             return builtStorage
         }
         let fileStorage = try census(of: javaScriptCoreFile, label: "JavaScriptCore, MachOFile from the host cache")

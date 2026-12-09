@@ -161,16 +161,16 @@ public struct SweptSymbolTable: Sendable {
     public let symbolTable: SymbolTable
 
     /// Rows by offset — the raw symbol value and, when it differs, the
-    /// canonical offset. Empty for a table the routing does not index by
-    /// offset.
-    public let rowsByOffset: [Int: SymbolRowBucket]
+    /// canonical offset — each offset's rows in the order the sweep filed
+    /// them. Empty for a table the routing does not index by offset.
+    public let rowOffsetTable: SymbolRowOffsetTable
 
     /// Every canonical offset a row is filed under, ascending — for a table
     /// that keeps no rows, every canonical offset a name was filed under.
     /// Empty unless the routing asked for
     /// ``SymbolOffsetIndexing/byOffsetWithSortedOffsets`` or
     /// ``SymbolOffsetIndexing/sortedOffsetsOnly``.
-    /// Unlike the keys of ``rowsByOffset``, never a file's raw symbol value,
+    /// Unlike the offsets of ``rowOffsetTable``, never a file's raw symbol value,
     /// which is a virtual address and would sort among the offsets as if it
     /// were one.
     public let sortedCanonicalOffsets: [Int]
@@ -226,11 +226,13 @@ public struct SymbolExportFacts: Sendable {
 }
 
 /// One table's state while a sweep runs.
-private struct TableAccumulator {
+struct TableAccumulator {
     private var builder: SymbolTableBuilder
 
     private let offsetIndexing: SymbolOffsetIndexing
 
+    /// Rows by offset while the sweep runs, which inserts at random; frozen
+    /// into a ``SymbolRowOffsetTable``.
     private var rowsByOffset: [Int: SymbolRowBucket] = [:]
 
     /// Every canonical offset a row was filed under, in filing order and with
@@ -391,7 +393,7 @@ private struct TableAccumulator {
         sortedCanonicalOffsets.removeLast(sortedCanonicalOffsets.count - uniqueCount)
         return SweptSymbolTable(
             symbolTable: symbolTable,
-            rowsByOffset: rowsByOffset,
+            rowOffsetTable: SymbolRowOffsetTable(rowsByOffset: rowsByOffset),
             sortedCanonicalOffsets: sortedCanonicalOffsets,
             exportFacts: SymbolExportFacts(
                 hasExportInformation: hasExportInformation,

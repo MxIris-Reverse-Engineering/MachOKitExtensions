@@ -92,9 +92,19 @@ public struct PackedNameReference {
 /// - the image's mmap'd LINKEDIT string table (rows of a `MachOImage` that
 ///   stays loaded) — clean pages the kernel can reclaim, read zero-copy at
 ///   materialization;
-/// - the table's own private contiguous byte buffer (`MachOFile` rows and
-///   export-trie names, whose decoded strings exist nowhere in mapped
-///   memory).
+/// - the table's own private name bytes (`MachOFile` rows and export-trie
+///   names, whose decoded strings exist nowhere in mapped memory).
+///
+/// A table takes one of two forms:
+/// - a swept table (``SymbolTableBuilder/freeze()``): its rows, its
+///   name-order permutation and its private name buffer are arrays in the
+///   header;
+/// - a one-row table (``init(standaloneSymbol:)``): the row sits in the
+///   header and the name's bytes are the storage's tail elements, so the
+///   whole table is a single allocation — the former one-row table took four
+///   (the object and three arrays), and the declaration model keeps one per
+///   stored accessor, function and deallocator. It shares nothing with the
+///   table its row was copied from.
 ///
 /// Lifetime constraint (accepted in MachOSwiftSection proposal 0001):
 /// `mappedStringTableBase` points into the loaded image and dangles if the
@@ -113,36 +123,33 @@ public struct PackedNameReference {
 /// `Span`/`UTF8Span`: the Span family is only available at runtime on
 /// macOS 26 / iOS 26 and newer, above this package's deployment floor.
 ///
-/// `@unchecked Sendable`: every stored property is immutable after `init`.
+/// A struct around one ``SymbolTableStorage`` reference: the storage is a
+/// `ManagedBuffer` subclass so a one-row table can keep its name inline, and
+/// `ManagedBuffer` is explicitly not `Sendable`, which its subclasses
+/// inherit. Copies of a table share its storage.
+///
+/// `@unchecked Sendable`: the storage's header and tail elements are
+/// immutable once the table is made.
 @_spi(Internals)
-public final class SymbolTable: @unchecked Sendable {
-    /// Base of the image's mmap'd string table; `nil` for tables whose rows
-    /// all live in `privateNameBuffer`.
-    let mappedStringTableBase: UnsafeRawPointer?
+public struct SymbolTable: @unchecked Sendable {
+    let storage: SymbolTableStorage
 
-    /// Name bytes for rows outside the mapped string table — one contiguous
-    /// allocation appended during the build sweep, exact-capacity at freeze.
-    let privateNameBuffer: [UInt8]
-
-    let rows: [SymbolRow]
-
-    /// Name-order permutation over `rows`: binary search over it replaces
-    /// the former `[String: UInt32]` row dictionary. Ordering and equality
-    /// are exact byte comparisons — mangled names are ASCII by construction,
-    /// and byte equality is precisely the identity a mangled name needs.
-    let rowsSortedByName: [UInt32]
-
+    /// A swept table.
     init(mappedStringTableBase: UnsafeRawPointer?, privateNameBuffer: [UInt8], rows: [SymbolRow], rowsSortedByName: [UInt32]) {
-        self.mappedStringTableBase = mappedStringTableBase
-        self.privateNameBuffer = privateNameBuffer
-        self.rows = rows
-        self.rowsSortedByName = rowsSortedByName
+        let header = SymbolTableHeader(
+            mappedStringTableBase: mappedStringTableBase,
+            privateNameBuffer: privateNameBuffer,
+            rows: rows,
+            rowsSortedByName: rowsSortedByName,
+            singleRow: nil
+        )
+        self.storage = unsafeDowncast(SymbolTableStorage.create(minimumCapacity: 0) { _ in header }, to: SymbolTableStorage.self)
     }
 
     /// A one-row table for a standalone value (`DemangledSymbol(symbol:demangledNode:)`
-    /// and `detachedFromSharedTable()`): the name is copied into a private
-    /// buffer so the detached value retains nothing image-scoped.
-    public convenience init(standaloneSymbol symbol: Symbol) {
+    /// and `detachedFromSharedTable()`): the name is copied into the table's
+    /// own allocation so the detached value retains nothing image-scoped.
+    public init(standaloneSymbol symbol: Symbol) {
         // Clamped, not trapped: the packed reference cannot represent a name
         // beyond `PackedNameReference.maximumByteLength` (4 MB — far past
         // any legitimate mangled name), and this initializer backs the
@@ -150,53 +157,81 @@ public final class SymbolTable: @unchecked Sendable {
         // input degrades to a truncated materialized name instead of
         // killing the process. Rows minted by the build sweep are
         // budget-checked there and never reach the clamp.
-        let nameBytes = Array(symbol.name.utf8.prefix(PackedNameReference.maximumByteLength))
-        // Never nil: byteOffset is 0 and the clamp above bounds the length.
-        let packedNameReference = PackedNameReference(usesPrivateNameBuffer: true, isExternal: symbol.isExternal, byteOffset: 0, byteLength: nameBytes.count)!
-        self.init(
-            mappedStringTableBase: nil,
-            privateNameBuffer: nameBytes,
-            rows: [SymbolRow(canonicalOffset: Int64(symbol.offset), packedNameReference: packedNameReference)],
-            rowsSortedByName: [0]
-        )
+        var name = symbol.name
+        self.storage = name.withUTF8 { nameBytes in
+            let clampedNameBytes = UnsafeBufferPointer(rebasing: nameBytes.prefix(PackedNameReference.maximumByteLength))
+            // Never nil: byteOffset is 0 and the clamp above bounds the length.
+            let packedNameReference = PackedNameReference(usesPrivateNameBuffer: true, isExternal: symbol.isExternal, byteOffset: 0, byteLength: clampedNameBytes.count)!
+            let header = SymbolTableHeader(
+                mappedStringTableBase: nil,
+                privateNameBuffer: [],
+                rows: [],
+                rowsSortedByName: [],
+                singleRow: SymbolRow(canonicalOffset: Int64(symbol.offset), packedNameReference: packedNameReference)
+            )
+            let storage = unsafeDowncast(SymbolTableStorage.create(minimumCapacity: clampedNameBytes.count) { _ in header }, to: SymbolTableStorage.self)
+            storage.withUnsafeMutablePointerToElements { elements in
+                if let baseAddress = clampedNameBytes.baseAddress {
+                    elements.initialize(from: baseAddress, count: clampedNameBytes.count)
+                }
+            }
+            return storage
+        }
+    }
+
+    /// The header's address, for reading it in place. Nothing writes a
+    /// table's header once the table is made, so reads through the address
+    /// skip the dynamic exclusivity check every read of the `header`
+    /// property — a class `var` — would pay on the name-lookup path.
+    private var storedHeader: UnsafePointer<SymbolTableHeader> {
+        UnsafePointer(storage.withUnsafeMutablePointerToHeader { $0 })
+    }
+
+    /// Base of the image's mmap'd string table; `nil` for tables whose rows
+    /// all live in the private name bytes.
+    var mappedStringTableBase: UnsafeRawPointer? {
+        storedHeader.pointee.mappedStringTableBase
     }
 
     public var rowCount: Int {
-        rows.count
+        storedHeader.pointee.singleRow == nil ? storedHeader.pointee.rows.count : 1
     }
 
     /// The bytes the table keeps alive: its rows, the name-order permutation
-    /// and the private name buffer. A mapped string table is the image's and
-    /// is not counted.
+    /// and the private name bytes, a one-row table counted as a swept table
+    /// of one row. A mapped string table is the image's and is not counted.
     public var retainedByteCount: Int {
-        rows.count * MemoryLayout<SymbolRow>.stride + rowsSortedByName.count * MemoryLayout<UInt32>.stride + privateNameBuffer.count
+        rowCount * (MemoryLayout<SymbolRow>.stride + MemoryLayout<UInt32>.stride) + privateNameByteCount
     }
 
     /// The bytes of the names the table copied rather than reading them in
     /// place from a mapped string table.
     public var privateNameByteCount: Int {
-        privateNameBuffer.count
+        if let singleRow = storedHeader.pointee.singleRow {
+            return singleRow.packedNameReference.byteLength
+        }
+        return storedHeader.pointee.privateNameBuffer.count
     }
 
     public func canonicalOffset(atRow row: UInt32) -> Int {
-        Int(rows[Int(row)].canonicalOffset)
+        Int(symbolRow(at: row).canonicalOffset)
     }
 
     public func isExternal(atRow row: UInt32) -> Bool {
-        rows[Int(row)].packedNameReference.isExternal
+        symbolRow(at: row).packedNameReference.isExternal
     }
 
     /// Scoped access to a row's raw name bytes (no terminator). The buffer
     /// is only valid inside `body` — for mapped rows it points straight into
     /// the image's string table.
     public func withNameBytes<Result>(atRow row: UInt32, _ body: (UnsafeBufferPointer<UInt8>) throws -> Result) rethrows -> Result {
-        let nameReference = rows[Int(row)].packedNameReference
+        let nameReference = symbolRow(at: row).packedNameReference
         if nameReference.usesPrivateNameBuffer {
-            return try privateNameBuffer.withUnsafeBufferPointer { buffer in
+            return try withPrivateNameBytes { buffer in
                 try body(UnsafeBufferPointer(rebasing: buffer[nameReference.byteOffset ..< nameReference.byteOffset + nameReference.byteLength]))
             }
         } else {
-            let baseAddress = mappedStringTableBase.unsafelyUnwrapped.advanced(by: nameReference.byteOffset).assumingMemoryBound(to: UInt8.self)
+            let baseAddress = storedHeader.pointee.mappedStringTableBase.unsafelyUnwrapped.advanced(by: nameReference.byteOffset).assumingMemoryBound(to: UInt8.self)
             return try body(UnsafeBufferPointer(start: baseAddress, count: nameReference.byteLength))
         }
     }
@@ -210,7 +245,7 @@ public final class SymbolTable: @unchecked Sendable {
 
     /// The row's `Symbol` with its canonical (cache-adjusted) offset.
     public func symbol(atRow row: UInt32) -> Symbol {
-        let symbolRow = rows[Int(row)]
+        let symbolRow = symbolRow(at: row)
         return Symbol(offset: Int(symbolRow.canonicalOffset), name: materializedName(atRow: row), isExternal: symbolRow.packedNameReference.isExternal)
     }
 
@@ -221,10 +256,10 @@ public final class SymbolTable: @unchecked Sendable {
         var mutableName = name
         return mutableName.withUTF8 { nameBytes -> UInt32? in
             var lowerBound = 0
-            var upperBound = rowsSortedByName.count
+            var upperBound = rowCount
             while lowerBound < upperBound {
                 let middle = (lowerBound + upperBound) / 2
-                let candidateRow = rowsSortedByName[middle]
+                let candidateRow = row(atNameOrderPosition: middle)
                 let ordering = withNameBytes(atRow: candidateRow) { compareSymbolNameBytes($0, nameBytes) }
                 if ordering == 0 {
                     return candidateRow
@@ -237,6 +272,60 @@ public final class SymbolTable: @unchecked Sendable {
             return nil
         }
     }
+
+    private func symbolRow(at row: UInt32) -> SymbolRow {
+        if let singleRow = storedHeader.pointee.singleRow {
+            precondition(row == 0, "a one-row table has only row 0")
+            return singleRow
+        }
+        return storedHeader.pointee.rows[Int(row)]
+    }
+
+    /// The row at `position` of the name-order permutation; a one-row
+    /// table's permutation is its one row.
+    private func row(atNameOrderPosition position: Int) -> UInt32 {
+        storedHeader.pointee.singleRow == nil ? storedHeader.pointee.rowsSortedByName[position] : 0
+    }
+
+    /// The private name bytes: a swept table's buffer, or a one-row table's
+    /// tail elements.
+    private func withPrivateNameBytes<Result>(_ body: (UnsafeBufferPointer<UInt8>) throws -> Result) rethrows -> Result {
+        if let singleRow = storedHeader.pointee.singleRow {
+            return try storage.withUnsafeMutablePointerToElements { elements in
+                try body(UnsafeBufferPointer(start: elements, count: singleRow.packedNameReference.byteLength))
+            }
+        }
+        return try storedHeader.pointee.privateNameBuffer.withUnsafeBufferPointer(body)
+    }
+}
+
+/// A ``SymbolTable``'s one allocation: the header, then — for a one-row
+/// table — the name's bytes. Made only by `SymbolTable`'s initializers; its
+/// header is never written afterwards.
+final class SymbolTableStorage: ManagedBuffer<SymbolTableHeader, UInt8> {}
+
+/// What a ``SymbolTableStorage`` stores ahead of its tail elements.
+struct SymbolTableHeader {
+    let mappedStringTableBase: UnsafeRawPointer?
+
+    /// Name bytes for rows outside the mapped string table — one contiguous
+    /// allocation appended during the build sweep, exact-capacity at freeze.
+    /// Empty for a one-row table, whose name bytes are its tail elements.
+    let privateNameBuffer: [UInt8]
+
+    /// Empty for a one-row table.
+    let rows: [SymbolRow]
+
+    /// Name-order permutation over `rows`: binary search over it replaces
+    /// the former `[String: UInt32]` row dictionary. Ordering and equality
+    /// are exact byte comparisons — mangled names are ASCII by construction,
+    /// and byte equality is precisely the identity a mangled name needs.
+    /// Empty for a one-row table.
+    let rowsSortedByName: [UInt32]
+
+    /// A one-row table's row, its name at byte 0 of the tail elements;
+    /// `nil` for a swept table.
+    let singleRow: SymbolRow?
 }
 
 /// Build-time accumulator for `SymbolTable`. Holds a name-keyed dedup

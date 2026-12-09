@@ -168,7 +168,8 @@ extension SymbolIndexStore {
         }
 
         func symbols(at offset: Int) -> Symbols? {
-            guard let rows = sweptSymbols.rowsByOffset[offset] else { return nil }
+            let rows = sweptSymbols.rowOffsetTable.rows(atOffset: offset)
+            guard !rows.isEmpty else { return nil }
             let symbolTable = sweptSymbols.symbolTable
             return Symbols(offset: offset, symbols: rows.map { row in
                 Symbol(offset: offset, name: symbolTable.materializedName(atRow: row), isExternal: symbolTable.isExternal(atRow: row))
@@ -193,7 +194,7 @@ extension SymbolIndexStore {
             let symbolTable = sweptSymbols.symbolTable
             guard let row = symbolTable.row(forName: name) else { return nil }
             let offset = symbolTable.canonicalOffset(atRow: row)
-            guard sweptSymbols.rowsByOffset[offset]?.contains(row) == true else { return nil }
+            guard sweptSymbols.rowOffsetTable.containsRow(row, atOffset: offset) else { return nil }
             return offset
         }
 
