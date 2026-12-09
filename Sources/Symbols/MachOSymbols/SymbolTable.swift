@@ -184,22 +184,28 @@ public struct SymbolTable: @unchecked Sendable {
         }
     }
 
-    /// The header's address, for reading it in place. Nothing writes a
+    /// Reads the header in place through its address. Nothing writes a
     /// table's header once the table is made, so reads through the address
     /// skip the dynamic exclusivity check every read of the `header`
-    /// property — a class `var` — would pay on the name-lookup path.
-    private var storedHeader: UnsafePointer<SymbolTableHeader> {
-        UnsafePointer(storage.withUnsafeMutablePointerToHeader { $0 })
+    /// property — a class `var` — would pay on the name-lookup path. The
+    /// address is only valid inside `body`, as
+    /// `withUnsafeMutablePointerToHeader` requires.
+    private func withStoredHeader<Result>(_ body: (UnsafePointer<SymbolTableHeader>) throws -> Result) rethrows -> Result {
+        try storage.withUnsafeMutablePointerToHeader { header in
+            try body(UnsafePointer(header))
+        }
     }
 
     /// Base of the image's mmap'd string table; `nil` for tables whose rows
     /// all live in the private name bytes.
     var mappedStringTableBase: UnsafeRawPointer? {
-        storedHeader.pointee.mappedStringTableBase
+        withStoredHeader { $0.pointee.mappedStringTableBase }
     }
 
     public var rowCount: Int {
-        storedHeader.pointee.singleRow == nil ? storedHeader.pointee.rows.count : 1
+        withStoredHeader { header in
+            header.pointee.singleRow == nil ? header.pointee.rows.count : 1
+        }
     }
 
     /// The bytes the table keeps alive: its rows, the name-order permutation
@@ -212,10 +218,12 @@ public struct SymbolTable: @unchecked Sendable {
     /// The bytes of the names the table copied rather than reading them in
     /// place from a mapped string table.
     public var privateNameByteCount: Int {
-        if let singleRow = storedHeader.pointee.singleRow {
-            return singleRow.packedNameReference.byteLength
+        withStoredHeader { header in
+            if let singleRow = header.pointee.singleRow {
+                return singleRow.packedNameReference.byteLength
+            }
+            return header.pointee.privateNameBuffer.count
         }
-        return storedHeader.pointee.privateNameBuffer.count
     }
 
     public func canonicalOffset(atRow row: UInt32) -> Int {
@@ -236,7 +244,7 @@ public struct SymbolTable: @unchecked Sendable {
                 try body(UnsafeBufferPointer(rebasing: buffer[nameReference.byteOffset ..< nameReference.byteOffset + nameReference.byteLength]))
             }
         } else {
-            let baseAddress = storedHeader.pointee.mappedStringTableBase.unsafelyUnwrapped.advanced(by: nameReference.byteOffset).assumingMemoryBound(to: UInt8.self)
+            let baseAddress = mappedStringTableBase.unsafelyUnwrapped.advanced(by: nameReference.byteOffset).assumingMemoryBound(to: UInt8.self)
             return try body(UnsafeBufferPointer(start: baseAddress, count: nameReference.byteLength))
         }
     }
@@ -279,28 +287,34 @@ public struct SymbolTable: @unchecked Sendable {
     }
 
     private func symbolRow(at row: UInt32) -> SymbolRow {
-        if let singleRow = storedHeader.pointee.singleRow {
-            precondition(row == 0, "a one-row table has only row 0")
-            return singleRow
+        withStoredHeader { header in
+            if let singleRow = header.pointee.singleRow {
+                precondition(row == 0, "a one-row table has only row 0")
+                return singleRow
+            }
+            return header.pointee.rows[Int(row)]
         }
-        return storedHeader.pointee.rows[Int(row)]
     }
 
     /// The row at `position` of the name-order permutation; a one-row
     /// table's permutation is its one row.
     private func row(atNameOrderPosition position: Int) -> UInt32 {
-        storedHeader.pointee.singleRow == nil ? storedHeader.pointee.rowsSortedByName[position] : 0
+        withStoredHeader { header in
+            header.pointee.singleRow == nil ? header.pointee.rowsSortedByName[position] : 0
+        }
     }
 
     /// The private name bytes: a swept table's buffer, or a one-row table's
     /// tail elements.
     private func withPrivateNameBytes<Result>(_ body: (UnsafeBufferPointer<UInt8>) throws -> Result) rethrows -> Result {
-        if let singleRow = storedHeader.pointee.singleRow {
-            return try storage.withUnsafeMutablePointerToElements { elements in
-                try body(UnsafeBufferPointer(start: elements, count: singleRow.packedNameReference.byteLength))
+        try withStoredHeader { header in
+            if let singleRow = header.pointee.singleRow {
+                return try storage.withUnsafeMutablePointerToElements { elements in
+                    try body(UnsafeBufferPointer(start: elements, count: singleRow.packedNameReference.byteLength))
+                }
             }
+            return try header.pointee.privateNameBuffer.withUnsafeBufferPointer(body)
         }
-        return try storedHeader.pointee.privateNameBuffer.withUnsafeBufferPointer(body)
     }
 }
 

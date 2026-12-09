@@ -30,3 +30,10 @@
 - **发现**：体检检查式 R1 命中 26 处：`Sources/Core/MachOKitExtensions` 15 处（`offset<T>`、`cast<T: BinaryInteger>`、`OptionalProtocol` 的 `map<E, U>` 等）、`Sources/Reading/MachOPointers` 11 处（`resolveAny<T: Resolvable>` 一类）。违反全局指令「泛型参数不得用单字母」。
 - **为什么不修**：与 MSS A82 同样的理由：改名不改行为，但公开泛型 API 的参数名可能被下游的 extension 按名字用到，真要清理时要连同下游一起改。MachOPointers 那 11 处迁入前就在 MSS A82 的范围里。
 - **复审条件**：用户安排清理时。这条只覆盖 2026-12-04 已有的 26 处；之后新加的单字母泛型参数照常算发现。
+
+## A4 — 冻结时累积字典与平铺偏移表同时存在（2026-12-10 RuntimeViewer 提案 `draft-index-memory-slimming` 的自审，性能类）
+
+- **裁决**：不修（2026-12-10）。
+- **发现**：`Sources/Symbols/MachOSymbols/SymbolSweep.swift` 的 `TableAccumulator.freeze` 不是 consuming 的，`accumulators.mapValues` 在初始化器结束前留着所有累积字典；冻结期间字典和新的 `SymbolRowOffsetTable` 三个数组同时存在，扫描收尾的瞬时峰值比改前多出平铺表的大小（按提案估算，符号最多的 SwiftUI 约 3 MB）。
+- **为什么不修**：提案要压的是索引的常驻量，平铺表冻结完字典就释放；多出的只在扫描收尾的一瞬间，且同一时刻 builder 的名字去重字典本来就更大。改成边冻结边交出字典要改累积器的所有权写法，收益是几 MB 的瞬时峰值。
+- **复审条件**：扫描收尾的峰值成为内存瓶颈，或实测多出的远大于 3 MB。
