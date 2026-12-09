@@ -36,8 +36,13 @@ public struct PackedNameReference {
     /// these components are binary-supplied (strlen over a string table,
     /// accumulated buffer offsets), and a `precondition` would let the
     /// analyzed binary decide whether the host process lives.
+    ///
+    /// The byte offset's 40-bit mask does not fit an `Int` of 32 bits
+    /// (watchOS on `arm64_32` and `armv7k`): there the maximum is `Int.max`,
+    /// and converting the mask without clamping would compile to an
+    /// unconditional trap.
     public static var maximumByteLength: Int { Int(byteLengthMask) }
-    public static var maximumByteOffset: Int { Int(byteOffsetMask) }
+    public static var maximumByteOffset: Int { Int(clamping: byteOffsetMask) }
 
     private init(rawValue: UInt64) {
         self.rawValue = rawValue

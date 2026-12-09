@@ -45,7 +45,10 @@ public struct SymbolRowOffsetTable: Sendable {
             rowCount += bucket.count
         }
         sortedOffsets.sort()
-        precondition(rowCount <= Int(UInt32.max), "an offset table holds at most UInt32.max rows")
+        // Compared heterogeneously: `Int(UInt32.max)` overflows where `Int`
+        // is 32 bits, and the compiler then folds this initializer into an
+        // unconditional trap.
+        precondition(rowCount <= UInt32.max, "an offset table holds at most UInt32.max rows")
 
         var rowEndPositions: [UInt32] = []
         rowEndPositions.reserveCapacity(sortedOffsets.count)
