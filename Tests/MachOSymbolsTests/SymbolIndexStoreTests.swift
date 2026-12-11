@@ -153,10 +153,10 @@ extension SymbolIndexStoreTests {
         func census(of storage: SymbolIndexStore.Storage, label: String) {
             let swept = storage.sweptSymbols
             let symbolTable = swept.symbolTable
-            let offsetIndexByteCount = swept.rowsByOffset.count * (MemoryLayout<Int>.stride + MemoryLayout<SymbolRowBucket>.stride)
+            let offsetIndexByteCount = swept.rowOffsetTable.retainedByteCount
             let sortedOffsetsByteCount = swept.sortedCanonicalOffsets.count * MemoryLayout<Int>.stride
             let boundaryOffsetsByteCount = storage.boundaryOffsets.count * MemoryLayout<Int>.stride
-            censusLines.append("\(label): \(symbolTable.rowCount) rows, table \(symbolTable.retainedByteCount) bytes (copied names \(symbolTable.privateNameByteCount)), \(swept.rowsByOffset.count) offsets (≥ \(offsetIndexByteCount) bytes), sorted offsets \(sortedOffsetsByteCount) bytes, \(storage.boundaryOffsets.count) boundary offsets \(boundaryOffsetsByteCount) bytes")
+            censusLines.append("\(label): \(symbolTable.rowCount) rows, table \(symbolTable.retainedByteCount) bytes (copied names \(symbolTable.privateNameByteCount)), \(swept.rowOffsetTable.offsetCount) offsets (\(offsetIndexByteCount) bytes), sorted offsets \(sortedOffsetsByteCount) bytes, \(storage.boundaryOffsets.count) boundary offsets \(boundaryOffsetsByteCount) bytes")
         }
         let fileStorage = try #require(store.storage(in: appKitFile))
         let imageStorage = try #require(store.storage(in: appKitImage))

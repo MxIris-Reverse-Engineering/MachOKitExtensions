@@ -138,8 +138,8 @@ struct SymbolSweepTests {
     @Test func tableNotIndexedByOffsetHasNoOffsetRows() throws {
         let sweep = SymbolSweep(sweeping: try Self.loadedImage(named: "Foundation"), routing: LanguageRouting(mayReferenceStringTablesOfLoadedImages: false), languageRegistry: languageRegistry)
         #expect(sweep[.objectiveCRuntime].symbolTable.rowCount > 0)
-        #expect(sweep[.objectiveCRuntime].rowsByOffset.isEmpty)
-        #expect(!sweep[.other].rowsByOffset.isEmpty)
+        #expect(sweep[.objectiveCRuntime].rowOffsetTable.isEmpty)
+        #expect(!sweep[.other].rowOffsetTable.isEmpty)
     }
 
     /// A debug build of this test bundle keeps its debug map: an `N_GSYM` /
@@ -258,8 +258,8 @@ struct SymbolSweepTests {
         let fileOffset = swept.symbolTable.canonicalOffset(atRow: row)
         #expect(fileOffset != main.offset)
         #expect(fileOffset == SymbolValueOffsetConverter(for: curl).offset(forSymbolValue: main.offset))
-        #expect(swept.rowsByOffset[fileOffset]?.contains(row) == true)
-        #expect(swept.rowsByOffset[main.offset]?.contains(row) == true)
+        #expect(swept.rowOffsetTable.containsRow(row, atOffset: fileOffset))
+        #expect(swept.rowOffsetTable.containsRow(row, atOffset: main.offset))
     }
 
     @Test func cacheImageRowsPointIntoTheMappedStringTable() throws {
@@ -292,17 +292,17 @@ extension SymbolSweepTests {
         let curl = try Self.curl()
         let withoutOrder = SymbolSweep(sweeping: curl, routing: EverythingRouting())[.all]
         #expect(withoutOrder.sortedCanonicalOffsets.isEmpty)
-        #expect(!withoutOrder.rowsByOffset.isEmpty)
+        #expect(!withoutOrder.rowOffsetTable.isEmpty)
 
         let withOrder = SymbolSweep(sweeping: curl, routing: EverythingRouting(indexing: .byOffsetWithSortedOffsets))[.all]
         #expect(withOrder.sortedCanonicalOffsets == [0])
-        #expect(withOrder.rowsByOffset[0x1_0000_0000] != nil)
+        #expect(!withOrder.rowOffsetTable.rows(atOffset: 0x1_0000_0000).isEmpty)
 
         let foundation = SymbolSweep(sweeping: try Self.loadedImage(named: "Foundation"), routing: EverythingRouting(indexing: .byOffsetWithSortedOffsets))[.all]
         let offsets = foundation.sortedCanonicalOffsets
         #expect(offsets.count > 1)
         #expect(zip(offsets, offsets.dropFirst()).allSatisfy { $0 < $1 })
-        #expect(Set(offsets) == Set(foundation.rowsByOffset.keys))
+        #expect(Set(offsets) == Set(foundation.rowOffsetTable.offsets))
     }
 }
 
@@ -323,7 +323,7 @@ extension SymbolSweepTests {
         let sweep = SymbolSweep(sweeping: foundation, routing: BoundaryRouting(), languageRegistry: languageRegistry)
         let boundaries = sweep[.boundaries]
         #expect(boundaries.symbolTable.rowCount == 0)
-        #expect(boundaries.rowsByOffset.isEmpty)
+        #expect(boundaries.rowOffsetTable.isEmpty)
         #expect(!boundaries.hasLocalSymbols)
         let offsets = boundaries.sortedCanonicalOffsets
         try #require(!offsets.isEmpty)

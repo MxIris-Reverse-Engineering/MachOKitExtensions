@@ -1,10 +1,12 @@
-/// Row-index bucket for `SymbolIndexStore`'s offset and member indexes
-/// (evolution proposal 0003): almost every offset / member key maps to
-/// exactly one symbol-table row, so the single-row form stays inline in the
-/// dictionary slot and only a bucket that actually collects a second row
-/// pays a heap allocation. The former `[UInt32]` buckets paid an array
-/// allocation per key — one per hundreds of thousands of keys in a
-/// framework-scale image.
+/// Row-index bucket for row indexes keyed in a dictionary (MachOSwiftSection
+/// evolution proposal 0003): almost every key maps to exactly one
+/// symbol-table row, so the single-row form stays inline in the dictionary
+/// slot and only a bucket that actually collects a second row pays a heap
+/// allocation. The former `[UInt32]` buckets paid an array allocation per
+/// key — one per hundreds of thousands of keys in a framework-scale image.
+///
+/// A sweep fills one per offset while it runs and freezes them into a
+/// ``SymbolRowOffsetTable``; MachOSwiftSection's member indexes keep theirs.
 ///
 /// Iteration order is insertion order in both forms (`multiple` preserves
 /// the array's append order, `single` is trivially ordered), so query

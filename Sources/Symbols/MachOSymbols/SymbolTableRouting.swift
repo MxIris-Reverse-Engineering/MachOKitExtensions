@@ -57,7 +57,7 @@ public struct SymbolOffsetIndexing: Hashable, Sendable {
     /// Rows are found by name alone.
     public static let nameOnly = SymbolOffsetIndexing(kind: .nameOnly)
 
-    /// Rows are also found by offset: ``SweptSymbolTable/rowsByOffset``.
+    /// Rows are also found by offset: ``SweptSymbolTable/rowOffsetTable``.
     public static let byOffset = SymbolOffsetIndexing(kind: .byOffset)
 
     /// ``byOffset``, plus every canonical offset a row is filed under in
