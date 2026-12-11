@@ -31,7 +31,7 @@
 - **为什么不修**：与 MSS A82 同样的理由：改名不改行为，但公开泛型 API 的参数名可能被下游的 extension 按名字用到，真要清理时要连同下游一起改。MachOPointers 那 11 处迁入前就在 MSS A82 的范围里。
 - **复审条件**：用户安排清理时。这条只覆盖 2026-12-04 已有的 26 处；之后新加的单字母泛型参数照常算发现。
 
-## A4 — 冻结时累积字典与平铺偏移表同时存在（2026-12-10 RuntimeViewer 提案 `draft-index-memory-slimming` 的自审，性能类）
+## A4 — 冻结时累积字典与平铺偏移表同时存在（2026-12-10 RuntimeViewer 提案 `0127-index-memory-slimming` 的自审，性能类）
 
 - **裁决**：不修（2026-12-10）。
 - **发现**：`Sources/Symbols/MachOSymbols/SymbolSweep.swift` 的 `TableAccumulator.freeze` 不是 consuming 的，`accumulators.mapValues` 在初始化器结束前留着所有累积字典；冻结期间字典和新的 `SymbolRowOffsetTable` 三个数组同时存在，扫描收尾的瞬时峰值比改前多出平铺表的大小（按提案估算，符号最多的 SwiftUI 约 3 MB）。
