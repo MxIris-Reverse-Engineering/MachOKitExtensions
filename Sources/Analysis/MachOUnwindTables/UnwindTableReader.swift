@@ -33,8 +33,10 @@ public struct LanguageSpecificDataAreaLocation: Sendable, Hashable {
 /// A function's LSDA is named by `__TEXT,__unwind_info`: its LSDA index lists
 /// every function with one, keyed by the function's start — except a
 /// function unwound through DWARF, whose compact encoding names its frame
-/// description entry in `__TEXT,__eh_frame`, which carries the pointer.
-/// Knows no language: what a type-table entry names is the caller's to say.
+/// description entry in `__TEXT,__eh_frame`, which carries the pointer. An
+/// image linked without `__unwind_info` has every frame described there, and
+/// its entries are searched for the function's. Knows no language: what a
+/// type-table entry names is the caller's to say.
 ///
 /// Nothing is cached: every call finds the image's sections and searches
 /// their tables in place, which takes a few binary searches.
@@ -47,8 +49,8 @@ public struct UnwindTableReader: Sendable {
     }
 
     /// Where the language-specific data area of the function starting at
-    /// `address` lies; `nil` when the image has no `__unwind_info`, or no
-    /// table names an LSDA for a function starting there.
+    /// `address` lies; `nil` when no table names an LSDA for a function
+    /// starting there.
     ///
     /// - Parameters:
     ///   - address: The unslid address of the function's first instruction.
@@ -58,7 +60,16 @@ public struct UnwindTableReader: Sendable {
         let image = images.images[imageIndex]
         guard address >= image.headerAddress, address - image.headerAddress <= UInt64(UInt32.max) else { return nil }
         let functionOffset = UInt32(address - image.headerAddress)
-        guard let unwindInfo = sectionCursor(named: "__unwind_info", in: image) else { return nil }
+        guard let unwindInfo = sectionCursor(named: "__unwind_info", in: image) else {
+            // Linked without compact unwind: every frame is described in
+            // `__eh_frame`, which the unwinder then searches entry by entry.
+            guard let ehFrame = sectionCursor(named: "__eh_frame", in: image) else { return nil }
+            let frameDescriptionEntries = FrameDescriptionEntryReader(section: ehFrame)
+            guard let entryOffset = try frameDescriptionEntries.entryOffset(ofFunctionAt: address),
+                  let dataAreaAddress = try frameDescriptionEntries.languageSpecificDataAreaAddress(ofEntryAt: entryOffset, functionStart: address)
+            else { return nil }
+            return LanguageSpecificDataAreaLocation(address: dataAreaAddress, source: .frameDescriptionEntry)
+        }
         let table = try CompactUnwindTable(bytes: unwindInfo.bytes, sectionAddress: unwindInfo.baseAddress)
         if let dataAreaOffset = table.languageSpecificDataAreaOffset(ofFunctionAtOffset: functionOffset) {
             return LanguageSpecificDataAreaLocation(address: image.unslidAddress(atHeaderOffset: Int(dataAreaOffset)), source: .compactUnwind)

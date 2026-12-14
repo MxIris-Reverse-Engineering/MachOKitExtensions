@@ -72,6 +72,52 @@ struct FrameDescriptionEntryReader {
         }
     }
 
+    /// The offset of the frame description entry whose range starts at
+    /// `functionStart`, found by walking every entry of the section; `nil`
+    /// when none does. What an image without `__unwind_info` is searched
+    /// with, as the unwinder searches it.
+    func entryOffset(ofFunctionAt functionStart: UInt64) throws(UnwindTableError) -> Int? {
+        var offset = 0
+        var commonInformationEntries: [Int: CommonInformationEntry] = [:]
+        while section.contains(4, at: offset) {
+            var cursor = section.moved(to: offset)
+            guard let length = try readLength(&cursor, entryOffset: offset) else { return nil }
+            let nextOffset = cursor.position + Int(truncatingIfNeeded: length)
+            guard nextOffset > offset, section.contains(0, at: nextOffset) else {
+                throw .malformedFrameDescriptionEntry(offset: offset, reason: "the entry runs past the section")
+            }
+            let pointerFieldPosition = cursor.position
+            guard let commonInformationEntryPointer = cursor.read(UInt32.self) else {
+                throw .malformedFrameDescriptionEntry(offset: offset, reason: "the entry runs past the section")
+            }
+            if commonInformationEntryPointer != 0 {
+                let commonInformationEntryPosition = pointerFieldPosition - Int(commonInformationEntryPointer)
+                let commonInformationEntry: CommonInformationEntry
+                if let known = commonInformationEntries[commonInformationEntryPosition] {
+                    commonInformationEntry = known
+                } else {
+                    commonInformationEntry = try readCommonInformationEntry(at: commonInformationEntryPosition, describing: offset)
+                    commonInformationEntries[commonInformationEntryPosition] = commonInformationEntry
+                }
+                if case .direct(let rangeStart) = try readPointer(at: &cursor, in: commonInformationEntry.addressEncoding, entryOffset: offset), rangeStart == functionStart {
+                    return offset
+                }
+            }
+            offset = nextOffset
+        }
+        return nil
+    }
+
+    /// A pointer of an entry, a value that runs past the section reported as
+    /// the entry's.
+    private func readPointer(at cursor: inout ByteCursor, in encoding: PointerEncoding, entryOffset: Int) throws(UnwindTableError) -> EncodedPointer {
+        do {
+            return try cursor.readPointer(in: encoding)
+        } catch .malformedLanguageSpecificDataArea(_, let reason) {
+            throw .malformedFrameDescriptionEntry(offset: entryOffset, reason: reason)
+        }
+    }
+
     /// The length field at the cursor, the 64-bit form included; `nil` for a
     /// terminator (length 0).
     private func readLength(_ cursor: inout ByteCursor, entryOffset: Int) throws(UnwindTableError) -> UInt64? {

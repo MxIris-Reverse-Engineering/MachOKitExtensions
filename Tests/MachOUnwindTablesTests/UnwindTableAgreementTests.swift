@@ -59,9 +59,14 @@ struct UnwindTableAgreementTests {
     }
 
     /// Every frame description entry `llvm-dwarfdump --eh-frame` lists with
-    /// an LSDA address gives that address for the function it starts at, and
-    /// none of the entries listed without one gives the reader a data area of
-    /// its own.
+    /// an LSDA address is a function the reader finds that data area for,
+    /// and none listed without one gets a data area from its entry.
+    ///
+    /// In Finder every entry with an LSDA belongs to a function compact
+    /// unwind also describes, its LSDA in the index too; the functions
+    /// unwound through DWARF carry none. So this pins the agreement of the
+    /// two tables and that every DWARF-mode entry reads without error; the
+    /// entry's own LSDA pointer is read in `FrameDescriptionEntryTests`.
     @Test func everyDataAreaAFrameDescriptionEntryNamesIsFound() throws {
         let (_, images, _) = try Self.finder()
         let entries = try Self.frameDescriptionEntries()
@@ -73,7 +78,7 @@ struct UnwindTableAgreementTests {
         for entry in entries {
             let location = try reader.languageSpecificDataAreaLocation(ofFunctionAt: entry.functionStart, inImageAt: 0)
             if let expected = entry.languageSpecificDataArea {
-                if location != LanguageSpecificDataAreaLocation(address: expected, source: .frameDescriptionEntry) {
+                if location?.address != expected {
                     mismatches.append("0x\(String(entry.functionStart, radix: 16)): expected 0x\(String(expected, radix: 16)), found \(location.map { "0x\(String($0.address, radix: 16)) from \($0.source)" } ?? "none")")
                 }
             } else if location?.source == .frameDescriptionEntry {

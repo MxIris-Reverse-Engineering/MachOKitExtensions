@@ -42,16 +42,6 @@ struct CompactUnwindTests {
         #expect(try reader.languageSpecificDataAreaLocation(ofFunctionAt: start + 4, inImageAt: 0) == nil)
     }
 
-    /// An image linked without `__unwind_info` names no data area, though
-    /// its `__eh_frame` still describes the function.
-    @Test func anImageWithoutUnwindInfoHasNoDataArea() throws {
-        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryWithoutCompactUnwindURL())
-        try #require(UnwindTablesFixture.sectionRange(named: "__unwind_info", in: machO) == nil, "the linker wrote __unwind_info anyway")
-        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_catchesRuntimeError", in: machO)
-
-        #expect(try UnwindTableReader(images: images).languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0) == nil)
-    }
-
     /// An index past the image set is an error, not a missing data area.
     @Test func anImageIndexPastTheSetIsAnError() throws {
         let (_, images) = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryURL())
