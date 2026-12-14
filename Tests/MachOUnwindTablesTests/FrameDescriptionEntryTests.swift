@@ -85,11 +85,11 @@ struct FrameDescriptionEntryTests {
     /// first.
     @Test func anEntryLengthPastTheAddressSpaceIsAnError() throws {
         let patched = try CompiledFixtureCopies.patchedCopy(of: UnwindTablesFixture.libraryWithoutCompactUnwindURL()) { bytes, file in
-            guard let ehFrame = file.sections64.first(where: { $0.segmentName == "__TEXT" && $0.sectionName == "__eh_frame" }) else {
+            guard let exceptionFrameSection = file.sections64.first(where: { $0.segmentName == "__TEXT" && $0.sectionName == "__eh_frame" }) else {
                 throw CompiledFixtureCopies.Failure(description: "the library has no __eh_frame")
             }
-            CompiledFixtureCopies.write(UInt32.max, at: ehFrame.offset, in: &bytes)
-            CompiledFixtureCopies.write(UInt64(Int64.max), at: ehFrame.offset + 4, in: &bytes)
+            CompiledFixtureCopies.write(UInt32.max, at: exceptionFrameSection.offset, in: &bytes)
+            CompiledFixtureCopies.write(UInt64(Int64.max), at: exceptionFrameSection.offset + 4, in: &bytes)
         }
         let (machO, images) = try UnwindTablesFixture.images(ofFileAt: patched)
         let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedCatch", in: machO)

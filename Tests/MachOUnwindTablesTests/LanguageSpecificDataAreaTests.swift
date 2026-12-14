@@ -210,6 +210,20 @@ struct LanguageSpecificDataAreaTests {
         }
     }
 
+    /// An action record whose next record lies past the address space —
+    /// ten bytes of SLEB128 spell `Int64.max` — is an error.
+    @Test func aNextRecordPastTheAddressSpaceIsAnError() {
+        #expect(throws: UnwindTableError.self) {
+            try Self.parse([
+                0xFF, 0xFF,
+                0x01, 0x04,
+                0x00, 0x04, 0x08, 0x01,
+                0x00,  // a cleanup
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00,  // next record Int64.max on
+            ])
+        }
+    }
+
     /// A nine-byte SLEB128 whose last byte carries the sign is extended
     /// through bit 63: -2^62, a filter as negative as any can be.
     @Test func aNineByteSignedValueIsSignExtended() throws {
