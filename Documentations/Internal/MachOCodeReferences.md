@@ -2,6 +2,7 @@
 
 交叉引用分析与语言无关的核心层：读取层（`CrossReferenceMemory`，进程内与文件两种实现）、与读取器无关的镜像描述 `CodeImage` 与 `__LINKEDIT` 读法 `ImageLinkEdit`、镜像集 `CodeImageSet`（进程内、cache 文件、一组独立文件三个构造器；镜像、路径、内存区间、按镜像缓存的函数表、链接关系与改名再导出）、函数表 `ImageFunctionTable` 与它的附件机制、指令扫描 `ReferenceScanner` 与寄存器跟踪 `RegisterFile`、调用目标解析 `CallTargetResolver`、按导入名与链接关系预筛、导出表起名 `ExportedFunctionNames`、地址结构判断 `AddressPlace`，以及识别器扩展点（`CodeReferenceRecognitionSession`、`CodeReferenceRecording`）。
 
+- 状态：冻结，只修严重 bug、不再加能力，计划在 4.0.0 删除（`MachODisassembly` 删除时本包一并去掉 swift-capstone 依赖）。同层的 `MachOAddressResolution` 与 `ARM64InstructionDecoding` 不冻结。
 - 来历：MachOSwiftSection 提案 0097（离线交叉引用与地址符号化）在那边把交叉引用拆成三层，核心层叫 `CrossReferenceCore`；MachOSwiftSection 提案 [0098 move-cross-reference-layers](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Evolutions/0098-move-cross-reference-layers.md) 把它搬来本包，改名 `MachOCodeReferences`，随 2.0.0 发布。
 - 依赖：MachOKit（两处 `@_spi(Support)`，为了 `MemoryTrieTree`）、`MachOKitExtensions`、`MachOReading`（只用 `InProcessContext.addressMask`）、[MachOAddressResolution](MachOAddressResolution.md)（文件模式的槽解析与地址空间）、[ARM64InstructionDecoding](ARM64InstructionDecoding.md)、FrameworkToolbox 的 `OSToolbox`（只为 `Mutex`）。
 - 使用方：MachOObjCSection 的 `ObjCCodeReferences`（ObjC 层）与 MachOSwiftSection 的 `CrossReferenceAnalysis`（Swift 层兼对外的分析器 `CrossReferenceAnalyzer`）；本包的 [MachODisassembly](MachODisassembly.md)（反汇编读它的函数表、`RegisterFile` 与落点）。
@@ -28,7 +29,7 @@
 
 ## 怎么工作
 
-各子系统的分工、关键契约、文件模式、引用路线、地址符号化与吞吐实测，写在 MachOSwiftSection 的 [Modules/CrossReferenceAnalysis.md](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Internal/Modules/CrossReferenceAnalysis.md)：三层的代码一起演进，那份文档是它们的总说明，这里不重复。
+各子系统的分工、关键契约、文件模式、引用路线、地址符号化与吞吐实测，写在 MachOSwiftSection 的 [Modules/CrossReferenceAnalysis.md](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/7d720dfb8ce8cab1001799e3c911bd74311f8486/Documentations/Internal/Modules/CrossReferenceAnalysis.md)：三层的代码一起演进，那份文档是它们的总说明，这里不重复。
 
 ## 算出的地址落在槽上、函数起点（MachOSwiftSection 提案 0113）
 
@@ -71,4 +72,4 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 ## 测试
 
 - `MachOCodeReferencesTests`：`ScanShapesFixture` 用 `FixtureCompiler` 汇编出一个库，每个函数就是测试要钉住的指令序列——`SlotAddressScanTests`（取槽地址记在 `add` 上、经它或它的副本再载入不重记、普通的 `adrp; ldr` 照旧）、`InstanceVariableMergePointTests`（两条路径各算一个偏移变量地址、在载入处汇合；没有分支时记在 `add` 上不记在载入上）、`FunctionAddressScanTests`（`adrp; add` 与 `adr` 取函数起点记成引用、函数内部的地址不算、不要求时不记、每个进入的函数都离开一次）；`CoreOnlyScanTests`（核心单独扫描、`IndirectCallEvidence` 只剩三项）、`NearestSymbolTests`（见上一节）、`MalformedExportTrieTests`（导出树里畸形的长度不让读越界或陷入，在子进程里跑）、`SourceScanTests`（上面三条源码扫描）。要带 dyld shared cache 的 arm64 进程的那几条在别处跳过。
-- 其余测试经分析器走，留在 MachOSwiftSection 的 `CrossReferenceAnalysisTests`；本包没有 CI，这里的测试只在本地跑。
+- 其余测试经分析器走，原在 MachOSwiftSection 的 `CrossReferenceAnalysisTests`，已随交叉引用分析移出 MachOSwiftSection；本包没有 CI，这里的测试只在本地跑。
