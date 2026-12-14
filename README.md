@@ -39,6 +39,7 @@ MachOSwiftSection keeps what is Swift-specific, its Swift symbol index included.
 | `MachOAddressResolution` | Where a call from a Mach-O file leads, read offline: an image's address space, the stubs and stub islands on the way, what a pointer slot holds, the cache image an address lies in. `Internals` SPI, for MachOSwiftSection |
 | `MachOCodeReferences` | The language-free core of MachOSwiftSection's cross-reference analysis: image memory, function tables, the instruction scan and the recognizer extension point its Objective-C and Swift layers plug into. `Internals` SPI, for MachOSwiftSection and MachOObjCSection; the analyzer itself is MachOSwiftSection's `CrossReferenceAnalysis` |
 | `MachODisassembly` | One arm64 function decoded with [Capstone](https://www.capstone-engine.org): every word in order, data as `.long`, and for each instruction the address its operands make — a branch target, an `adrp` pair, a load or a store — and what lies there. As language-free as `MachOCodeReferences`, whose function tables it reads. `Internals` SPI, for MachOSwiftSection |
+| `MachOUnwindTables` | A function's unwind tables, read where the unwinder reads them — `__unwind_info`, a DWARF-mode function's `__eh_frame` entry — up to its language-specific data area: the call-site ranges, their landing pads and what each catches or cleans up. As language-free as `MachOCodeReferences`, whose images it reads. `Internals` SPI, for MachOSwiftSection |
 | `MachOFixtureSupport` | Test support without the testing library, for test targets only: names for the images, files and dyld shared caches tests read (structs a package extends with its own), the slice of a file this process runs (`HostSlice`), images of this process by address or path, `FixtureCompiler`, which builds a small C, C++ or Swift library or executable, from one source file or several, while the tests run, once per process, and `ForwardingReader`, a reader that only forwards |
 | `MachOTestingSupport` | Test support built on Swift Testing, for test targets only: `MachOFixtureTests`, a suite base class that reads one image from its file and as this process loaded it and checks that every reader agrees (`acrossAllReaders`, `acrossAllContexts`); base classes for a file, a loaded image, a dyld shared cache and a file inside Xcode; and `ExclusiveImageAccess`, a trait that serializes every test touching the same image across suites and test targets |
 
@@ -219,7 +220,7 @@ depend on where the sources sit.
 | `Reading` | `MachOReading`, `MachOResolving`, `MachOPointers` |
 | `Images` | `MachOCaches`, `MachODependencies` |
 | `Symbols` | `MachOSymbols`, `CPlusPlusDemangling`, `CPlusPlusSymbols` |
-| `Analysis` | `ARM64InstructionDecoding`, `MachOAddressResolution`, `MachOCodeReferences`, `MachODisassembly` |
+| `Analysis` | `ARM64InstructionDecoding`, `MachOAddressResolution`, `MachOCodeReferences`, `MachODisassembly`, `MachOUnwindTables` |
 | `Umbrellas` | `MachOBase`, `MachOFoundation` |
 | `TestSupport` | `MachOFixtureSupport`, `MachOTestingSupport` |
 
