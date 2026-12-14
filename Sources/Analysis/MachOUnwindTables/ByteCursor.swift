@@ -22,6 +22,21 @@ struct ByteCursor {
         baseAddress &+ UInt64(position)
     }
 
+    /// `position` advanced by an `offset` a table spells, or `nil` when the
+    /// sum leaves the integers a position can be — the table is malformed.
+    static func position(_ position: Int, advancedBy offset: UInt64) -> Int? {
+        guard offset <= UInt64(Int.max) else { return nil }
+        let (sum, overflows) = position.addingReportingOverflow(Int(offset))
+        return overflows ? nil : sum
+    }
+
+    /// `position` moved by a signed `offset`, or `nil` when the result
+    /// overflows.
+    static func position(_ position: Int, movedBy offset: Int64) -> Int? {
+        let (sum, overflows) = position.addingReportingOverflow(Int(offset))
+        return overflows ? nil : sum
+    }
+
     /// A cursor over the same bytes at `position`.
     func moved(to position: Int) -> ByteCursor {
         ByteCursor(bytes: bytes, baseAddress: baseAddress, position: position)
@@ -74,7 +89,7 @@ struct ByteCursor {
             shift += 7
         } while byte & 0x80 != 0
         if shift < 64, byte & 0x40 != 0 {
-            result |= -(Int64(1) << shift)
+            result |= Int64(bitPattern: UInt64.max << UInt64(shift))
         }
         position = readPosition
         return result

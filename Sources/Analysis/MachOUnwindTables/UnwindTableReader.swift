@@ -64,8 +64,8 @@ public struct UnwindTableReader: Sendable {
         guard let unwindInfo = sectionCursor(named: "__unwind_info", in: image) else {
             // Linked without compact unwind: every frame is described in
             // `__eh_frame`, which the unwinder then searches entry by entry.
-            guard let ehFrame = sectionCursor(named: "__eh_frame", in: image) else { return nil }
-            let frameDescriptionEntries = FrameDescriptionEntryReader(section: ehFrame)
+            guard let exceptionFrameSection = sectionCursor(named: "__eh_frame", in: image) else { return nil }
+            let frameDescriptionEntries = FrameDescriptionEntryReader(section: exceptionFrameSection)
             guard let entryOffset = try frameDescriptionEntries.entryOffset(ofFunctionAt: address),
                   let dataAreaAddress = try frameDescriptionEntries.languageSpecificDataAreaAddress(ofEntryAt: entryOffset, functionStart: address)
             else { return nil }
@@ -78,10 +78,10 @@ public struct UnwindTableReader: Sendable {
         // index too, but that is not what unwinding reads.
         if let entry = try table.entry(containingFunctionOffset: functionOffset),
            let frameDescriptionEntryOffset = entry.encoding.frameDescriptionEntryOffset {
-            guard let ehFrame = sectionCursor(named: "__eh_frame", in: image) else {
+            guard let exceptionFrameSection = sectionCursor(named: "__eh_frame", in: image) else {
                 throw .malformedUnwindInfo(reason: "a DWARF-mode encoding in an image without __eh_frame")
             }
-            let frameDescriptionEntries = FrameDescriptionEntryReader(section: ehFrame)
+            let frameDescriptionEntries = FrameDescriptionEntryReader(section: exceptionFrameSection)
             guard let dataAreaAddress = try frameDescriptionEntries.languageSpecificDataAreaAddress(ofEntryAt: frameDescriptionEntryOffset, functionStart: address) else { return nil }
             return LanguageSpecificDataAreaLocation(address: dataAreaAddress, source: .frameDescriptionEntry)
         }

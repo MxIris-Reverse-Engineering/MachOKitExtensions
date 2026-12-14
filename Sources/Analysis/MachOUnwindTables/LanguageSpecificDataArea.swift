@@ -54,15 +54,17 @@ public struct LanguageSpecificDataArea: Sendable, Hashable {
         var typeTableEnd: Int?
         if !typeTableEncoding.isOmitted {
             guard let typeTableOffset = cursor.readUnsignedLEB128() else { throw malformed("the header runs past the section") }
-            typeTableEnd = cursor.position + Int(truncatingIfNeeded: typeTableOffset)
+            guard let end = ByteCursor.position(cursor.position, advancedBy: typeTableOffset) else { throw malformed("the type table ends past the address space") }
+            typeTableEnd = end
         }
 
         guard let callSiteEncodingByte = cursor.read(UInt8.self),
               let callSiteTableLength = cursor.readUnsignedLEB128()
         else { throw malformed("the header runs past the section") }
         let callSiteEncoding = PointerEncoding(rawValue: callSiteEncodingByte)
-        let callSiteTableEnd = cursor.position + Int(truncatingIfNeeded: callSiteTableLength)
-        guard cursor.contains(Int(truncatingIfNeeded: callSiteTableLength), at: cursor.position) else {
+        guard let callSiteTableEnd = ByteCursor.position(cursor.position, advancedBy: callSiteTableLength),
+              cursor.contains(callSiteTableEnd - cursor.position, at: cursor.position)
+        else {
             throw malformed("the call-site table runs past the section")
         }
         let actionTableStart = callSiteTableEnd
@@ -83,8 +85,11 @@ public struct LanguageSpecificDataArea: Sendable, Hashable {
                 functionStart: functionStart,
                 malformed: malformed
             )
+            let (rangeStart, startOverflows) = functionStart.addingReportingOverflow(rangeOffset)
+            let (rangeEnd, endOverflows) = rangeStart.addingReportingOverflow(rangeLength)
+            guard !startOverflows, !endOverflows else { throw malformed("a call-site range runs past the address space") }
             callSites.append(CallSite(
-                addresses: (functionStart &+ rangeOffset) ..< (functionStart &+ rangeOffset &+ rangeLength),
+                addresses: rangeStart ..< rangeEnd,
                 landingPad: landingPadOffset == 0 ? nil : landingPadStart &+ landingPadOffset,
                 actions: actions
             ))
@@ -109,8 +114,9 @@ public struct LanguageSpecificDataArea: Sendable, Hashable {
         malformed: (String) -> UnwindTableError
     ) throws(UnwindTableError) -> [CallSiteAction] {
         guard action != 0 else { return [] }
+        guard let firstRecord = ByteCursor.position(actionTableStart, advancedBy: action - 1) else { throw malformed("an action past the address space") }
         var actions: [CallSiteAction] = []
-        var recordCursor = cursor.moved(to: actionTableStart + Int(truncatingIfNeeded: action) - 1)
+        var recordCursor = cursor.moved(to: firstRecord)
         while true {
             guard actions.count < maximumActionCount else { throw malformed("an action chain of more than \(maximumActionCount) records") }
             guard let typeFilter = recordCursor.readSignedLEB128() else { throw malformed("an action record runs past the section") }
@@ -124,7 +130,8 @@ public struct LanguageSpecificDataArea: Sendable, Hashable {
                 actions.append(.exceptionSpecification(filter: Int(typeFilter)))
             }
             guard nextOffset != 0 else { break }
-            recordCursor = cursor.moved(to: nextFieldPosition + Int(truncatingIfNeeded: nextOffset))
+            guard let nextRecord = ByteCursor.position(nextFieldPosition, movedBy: nextOffset) else { throw malformed("an action record past the address space") }
+            recordCursor = cursor.moved(to: nextRecord)
         }
         return actions
     }
@@ -141,7 +148,10 @@ public struct LanguageSpecificDataArea: Sendable, Hashable {
     ) throws(UnwindTableError) -> TypeTableEntry? {
         guard let typeTableEnd else { throw malformed("a type filter with no type table") }
         guard let entrySize = encoding.fixedSize else { throw .unsupportedPointerEncoding(encoding.rawValue) }
-        var entryCursor = cursor.moved(to: typeTableEnd - typeFilter * entrySize)
+        let (entriesSize, sizeOverflows) = typeFilter.multipliedReportingOverflow(by: entrySize)
+        let (entryPosition, positionOverflows) = typeTableEnd.subtractingReportingOverflow(entriesSize)
+        guard !sizeOverflows, !positionOverflows else { throw malformed("type-table entry \(typeFilter) lies past the address space") }
+        var entryCursor = cursor.moved(to: entryPosition)
         guard entryCursor.contains(entrySize, at: entryCursor.position) else { throw malformed("type-table entry \(typeFilter) lies outside the section") }
         switch try entryCursor.readPointer(in: encoding, functionStart: functionStart) {
         case .null: return nil

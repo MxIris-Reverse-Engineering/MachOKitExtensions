@@ -25,7 +25,6 @@ struct CompactUnwindTable {
     private struct IndexEntry {
         let functionOffset: UInt32
         let secondLevelPageOffset: UInt32
-        let languageSpecificDataAreaIndexOffset: UInt32
     }
 
     private static let regularPageKind: UInt32 = 2
@@ -150,14 +149,9 @@ struct CompactUnwindTable {
     private func indexEntry(at index: Int) -> IndexEntry? {
         let position = indexOffset + index * 12
         guard let functionOffset = cursor.value(of: UInt32.self, at: position),
-              let secondLevelPageOffset = cursor.value(of: UInt32.self, at: position + 4),
-              let languageSpecificDataAreaIndexOffset = cursor.value(of: UInt32.self, at: position + 8)
+              let secondLevelPageOffset = cursor.value(of: UInt32.self, at: position + 4)
         else { return nil }
-        return IndexEntry(
-            functionOffset: functionOffset,
-            secondLevelPageOffset: secondLevelPageOffset,
-            languageSpecificDataAreaIndexOffset: languageSpecificDataAreaIndexOffset
-        )
+        return IndexEntry(functionOffset: functionOffset, secondLevelPageOffset: secondLevelPageOffset)
     }
 
     /// A regular page: a header (kind, entry offset, entry count) and
@@ -242,15 +236,9 @@ struct CompactUnwindTable {
 struct CompactUnwindEncoding: Hashable {
     let rawValue: UInt32
 
-    private static let hasLanguageSpecificDataArea: UInt32 = 0x4000_0000
     private static let modeMask: UInt32 = 0x0F00_0000
     private static let dwarfMode: UInt32 = 0x0300_0000
     private static let dwarfSectionOffsetMask: UInt32 = 0x00FF_FFFF
-
-    /// Whether the LSDA index lists the function (`UNWIND_HAS_LSDA`).
-    var hasLanguageSpecificDataArea: Bool {
-        rawValue & Self.hasLanguageSpecificDataArea != 0
-    }
 
     /// For a function unwound through DWARF (`UNWIND_ARM64_MODE_DWARF`), the
     /// offset of its frame description entry in `__eh_frame`; `nil` for any

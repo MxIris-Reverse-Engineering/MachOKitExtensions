@@ -9,9 +9,10 @@ import Foundation
 /// augmentation string says what the FDE's augmentation data holds: `z` that
 /// a length precedes it, `P` that the CIE carries a personality routine, `L`
 /// that each FDE carries an LSDA pointer and how it is encoded, `R` how the
-/// FDE's own addresses are encoded. `S` (a signal frame) and `B` (return
-/// addresses signed with the B key) carry no data; any other letter stops the
-/// reader, which cannot know how much data it takes.
+/// FDE's own addresses are encoded. `S` (a signal frame), `B` (return
+/// addresses signed with the B key) and `G` (a memory-tagged frame) carry no
+/// data, and a letter no unwinder knows is passed over as carrying none, as
+/// libunwind's `CFI_Parser::parseCIE` passes it over.
 struct FrameDescriptionEntryReader {
     /// What a CIE says about the FDEs that point at it.
     private struct CommonInformationEntry {
@@ -82,8 +83,7 @@ struct FrameDescriptionEntryReader {
         while section.contains(4, at: offset) {
             var cursor = section.moved(to: offset)
             guard let length = try readLength(&cursor, entryOffset: offset) else { return nil }
-            let nextOffset = cursor.position + Int(truncatingIfNeeded: length)
-            guard nextOffset > offset, section.contains(0, at: nextOffset) else {
+            guard let nextOffset = ByteCursor.position(cursor.position, advancedBy: length), nextOffset > offset, section.contains(0, at: nextOffset) else {
                 throw .malformedFrameDescriptionEntry(offset: offset, reason: "the entry runs past the section")
             }
             let pointerFieldPosition = cursor.position
@@ -179,10 +179,9 @@ struct FrameDescriptionEntryReader {
                     throw .malformedFrameDescriptionEntry(offset: entryOffset, reason: "its common information entry runs past the section")
                 }
                 entry.addressEncoding = PointerEncoding(rawValue: encoding)
-            case "S", "B":
-                continue
             default:
-                throw .malformedFrameDescriptionEntry(offset: entryOffset, reason: "augmentation letter \"\(letter)\"")
+                // `S`, `B`, `G`, and any letter no unwinder knows: no data.
+                continue
             }
         }
         return entry
