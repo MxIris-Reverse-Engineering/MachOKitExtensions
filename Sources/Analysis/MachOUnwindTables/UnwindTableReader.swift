@@ -31,8 +31,10 @@ public struct LanguageSpecificDataAreaLocation: Sendable, Hashable {
 /// ranges its landing pads catch — and what it says.
 ///
 /// A function's LSDA is named by `__TEXT,__unwind_info`: its LSDA index lists
-/// every function with one, keyed by the function's start. Knows no
-/// language: what a type-table entry names is the caller's to say.
+/// every function with one, keyed by the function's start — except a
+/// function unwound through DWARF, whose compact encoding names its frame
+/// description entry in `__TEXT,__eh_frame`, which carries the pointer.
+/// Knows no language: what a type-table entry names is the caller's to say.
 ///
 /// Nothing is cached: every call finds the image's sections and searches
 /// their tables in place, which takes a few binary searches.
@@ -61,7 +63,15 @@ public struct UnwindTableReader: Sendable {
         if let dataAreaOffset = table.languageSpecificDataAreaOffset(ofFunctionAtOffset: functionOffset) {
             return LanguageSpecificDataAreaLocation(address: image.unslidAddress(atHeaderOffset: Int(dataAreaOffset)), source: .compactUnwind)
         }
-        return nil
+        // A function compact unwind cannot describe has an encoding that
+        // names its frame description entry, which carries the pointer.
+        guard let entry = try table.entry(containingFunctionOffset: functionOffset),
+              let frameDescriptionEntryOffset = entry.encoding.frameDescriptionEntryOffset,
+              let ehFrame = sectionCursor(named: "__eh_frame", in: image)
+        else { return nil }
+        let frameDescriptionEntries = FrameDescriptionEntryReader(section: ehFrame)
+        guard let address = try frameDescriptionEntries.languageSpecificDataAreaAddress(ofEntryAt: frameDescriptionEntryOffset, functionStart: address) else { return nil }
+        return LanguageSpecificDataAreaLocation(address: address, source: .frameDescriptionEntry)
     }
 
     // MARK: - Sections
