@@ -11,13 +11,9 @@ import MachOFixtureSupport
 ///
 /// The arm64e slice is read: `llvm-objdump --arch=arm64e` and
 /// `llvm-dwarfdump --arch=arm64e` read that one too.
-@Suite(.enabled(if: UnwindTableAgreementTests.finderExists, "this Mac has no Finder to read"))
+@Suite(.enabled(if: FinderBinary.exists, "this Mac has no Finder to read"))
 struct UnwindTableAgreementTests {
-    static let finderPath = "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"
-
-    static var finderExists: Bool {
-        FileManager.default.fileExists(atPath: finderPath)
-    }
+    static let finderPath = FinderBinary.path
 
     /// Finder's arm64e slice, the only image of a fresh image set, and the
     /// starts of its functions.
@@ -87,5 +83,15 @@ struct UnwindTableAgreementTests {
 
     static func describe(_ pairs: some Sequence<(key: UInt32, value: UInt32)>) -> String {
         pairs.map { "function 0x\(String($0.key, radix: 16)) -> 0x\(String($0.value, radix: 16))" }.joined(separator: ", ")
+    }
+}
+
+/// This Mac's Finder, named outside the suite whose trait asks whether it
+/// exists: a trait cannot read a member of the type it is attached to.
+enum FinderBinary {
+    static let path = "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"
+
+    static var exists: Bool {
+        FileManager.default.fileExists(atPath: path)
     }
 }
