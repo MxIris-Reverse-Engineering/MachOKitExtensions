@@ -98,9 +98,16 @@ enum UnwindTablesFixture {
     }
 
     /// The same library linked without `__unwind_info`: every frame is
-    /// described by `__eh_frame` alone.
+    /// described by `__eh_frame` alone. On arm64 the compiler writes DWARF
+    /// unwind only when asked, or the library would have no unwind tables
+    /// at all.
     static func libraryWithoutCompactUnwindURL() throws -> URL {
-        try FixtureCompiler.shared.dynamicLibrary(named: "UnwindTablesShapesWithoutCompactUnwind", language: .cPlusPlus, source: source, arguments: ["-O1", "-Wl,-no_compact_unwind"])
+        try FixtureCompiler.shared.dynamicLibrary(
+            named: "UnwindTablesShapesWithoutCompactUnwind",
+            language: .cPlusPlus,
+            source: source,
+            arguments: ["-O1", "-femit-dwarf-unwind=always", "-Wl,-no_compact_unwind"]
+        )
     }
 
     /// The file at `url` as the only image of a fresh image set.
