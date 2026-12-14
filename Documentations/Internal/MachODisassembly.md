@@ -3,7 +3,7 @@
 把一个函数的机器码用 Capstone 逐条解码，并给每条指令算出它的**地址操作数**（分支或调用的目标、`adr` / `adrp` 配补全指令算出的地址、载入读的地址、写入写的地址）以及这个地址落在哪（`AddressPlace`）。不认识任何一种语言：Swift 与 ObjC 的名字、消息发送、selector 由使用方补上。
 
 - 状态：冻结，只修严重 bug、不再加能力，计划在 4.0.0 删除（`MachODisassembly` 删除时本包一并去掉 swift-capstone 依赖）。同层的 `MachOAddressResolution` 与 `ARM64InstructionDecoding` 不冻结。
-- 来历：MachOSwiftSection 提案 [0118-function-catalog-and-annotated-disassembly](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Evolutions/0118-function-catalog-and-annotated-disassembly.md)（函数清单与带注解的反汇编）第 2、3 步。照那边愿景「不依赖 Swift 元数据的新通用代码直接写进 MachOKitExtensions」，直接建在本包，没有先放在 MachOSwiftSection 再搬。随 3.6.0 发布。
+- 来历：MachOSwiftSection 提案 [0118-function-catalog-and-annotated-disassembly](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/7d720dfb8ce8cab1001799e3c911bd74311f8486/Documentations/Evolutions/0118-function-catalog-and-annotated-disassembly.md)（函数清单与带注解的反汇编）第 2、3 步。照那边愿景「不依赖 Swift 元数据的新通用代码直接写进 MachOKitExtensions」，直接建在本包，没有先放在 MachOSwiftSection 再搬。随 3.6.0 发布。
 - 依赖：[MachOCodeReferences](MachOCodeReferences.md)（函数表 `ImageFunctionTable`、寄存器跟踪 `RegisterFile`、落点 `CodeImageSet.place(ofUnslid:inImageAt:slotSectionNames:mayNameAString:)`）、[ARM64InstructionDecoding](ARM64InstructionDecoding.md)（判断一条指令写哪个寄存器、是不是分支）、swift-capstone 的 `Capstone`（只开 `AARCH64` trait）。本包因此多依赖 swift-capstone 与 capstone 两个包；只有用到这个模块的下游才会编译它们。
 - 使用方：MachOSwiftSection 的 `CrossReferenceAnalysis`（`CrossReferenceAnalyzer.disassembly(of:)` 与注解文本）。
 - 接口都是 `@_spi(Internals) public`：`FunctionDisassembler`、`DecodedInstruction`、`OperandAddress`、`FunctionDisassemblyError`。与 `MachOCodeReferences` 一样不承诺稳定。
