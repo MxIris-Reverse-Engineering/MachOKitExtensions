@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import MachOKit
+import MachOKitExtensions
 import MachOFixtureSupport
 @_spi(Internals) import MachOCodeReferences
 @_spi(Internals) import MachOUnwindTables

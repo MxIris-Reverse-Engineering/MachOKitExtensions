@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 import MachOFixtureSupport
 @_spi(Internals) import MachOCodeReferences
 
