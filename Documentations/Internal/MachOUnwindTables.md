@@ -22,7 +22,7 @@
 
 ## FDE 与 CIE（`FrameDescriptionEntryReader`）
 
-FDE 指回它的 CIE，CIE 的 augmentation 字符串决定 FDE 的 augmentation data 里有什么：`z` 表示前面有长度，`P` 是 personality 指针（读过，不用），`L` 是 LSDA 指针的编码，`R` 是 FDE 自己地址的编码，`S`、`B` 不带数据；别的字母不知道占多少字节，报错。范围起点不等于函数起点的 FDE 不算这个函数的，答 `nil`。长度为 `0xffffffff` 时读 64 位长度。
+FDE 指回它的 CIE，CIE 的 augmentation 字符串决定 FDE 的 augmentation data 里有什么：`z` 表示前面有长度，`P` 是 personality 指针（读过，不用），`L` 是 LSDA 指针的编码，`R` 是 FDE 自己地址的编码，`S`、`B`、`G` 不带数据；不认识的字母照 libunwind 的 `CFI_Parser::parseCIE` 当作不带数据、跳过。范围起点不等于函数起点的 FDE 不算这个函数的，答 `nil`。长度为 `0xffffffff` 时读 64 位长度。
 
 ## LSDA（`LanguageSpecificDataArea`）
 
@@ -32,6 +32,8 @@ Itanium C++ ABI 的 `.gcc_except_table` 格式：
 - call-site 表：每条是范围起点、长度、landing pad（都相对函数起点，按 call-site 编码读，不做 pcrel 之类的换算）与 action（uleb128；0 是没有 action，否则是 action 表里的偏移加 1）。landing pad 为 0 的记录照样保留，`landingPad == nil`。
 - action 表：每条是 type filter 与「下一条」的偏移（都是 sleb128，偏移从这个字段自己算起，0 结束）。filter 为正是 catch 类型表的第 filter 项，为 0 是 cleanup，为负是 exception specification。链长超过 256 当成环，报错。
 - 类型表：项从表末尾往前数，第 1 项紧挨末尾。按 TType 编码读：值为 0 是空指针，即 catch all；`0x9b`（indirect | pcrel | sdata4）这类间接编码给的是存着类型信息地址的 GOT 槽（`TypeTableEntry.indirect`），直接编码给类型信息本身。
+
+表里拼出的每个位置与地址都带溢出检查（`ByteCursor.position(_:advancedBy:)`、`addingReportingOverflow`）：回绕的范围、超出地址空间的偏移、超出的 64 位长度都是 `UnwindTableError`，不会 trap。宿主（RuntimeViewer、`swift-section`）读到畸形的表只少了异常范围，进程照常。
 
 ## 指针编码（`PointerEncoding`）
 
@@ -46,6 +48,6 @@ Itanium C++ ABI 的 `.gcc_except_table` 格式：
 `MachOUnwindTablesTests`：
 
 - `UnwindTablesFixture`：clang++ `-O1` 编的 C++ 库（catch 一个类型、catch all、只有析构的 cleanup、两个 catch 的链、共用一个 landing pad 的两条记录、没有 LSDA 的函数），加两个汇编函数，各带一条 compact unwind 表达不了的 `.cfi_escape 0x2e, 0x00`，链接器因此给它们 DWARF 模式的编码。arm64 上 clang 不会主动写 `__eh_frame`，`-femit-dwarf-unwind=always` 也不行（2026-12-14 实测），所以只能这样造 DWARF 模式的函数。另一份同样的库用 `-Wl,-no_compact_unwind` 链接，测没有 `__unwind_info` 时的逐条查找。
-- `CompactUnwindTests`、`FrameDescriptionEntryTests`、`LanguageSpecificDataAreaTests`：上面各种形状，以及手造的 LSDA 字节（pcrel 与 indirect 的类型表项、action 链的偏移、没有 action 或 landing pad 的记录、越界、不认识的编码）。
+- `CompactUnwindTests`、`FrameDescriptionEntryTests`、`LanguageSpecificDataAreaTests`：上面各种形状，以及手造的 LSDA 字节（pcrel 与 indirect 的类型表项、action 链的偏移、没有 action 或 landing pad 的记录、越界、不认识的编码、回绕的范围、超出地址空间的偏移与 type filter、9 字节的 SLEB128）；打补丁的副本（把 `zPLRS` 改成没人认识的 `zPLRX`、把第一个条目的长度改成超出地址空间）。`UnwindTablesFixture` 另有第三个汇编函数 `_dwarfDescribedSignalFrame`，带 `.cfi_signal_frame`，CIE 是 `zPLRS`。
 - `UnwindTableAgreementTests`（本机 Finder 的 arm64e slice）：每个函数起点查到的 LSDA 与 `llvm-objdump --unwind-info` 的 17,774 条 LSDA descriptor 逐条相同、不多不少；594 个 FDE 里带 `LSDA Address` 的 416 个都查到同一地址，其余读 FDE 不出错。
 - `ArchivedAppKitDataAreaTests`（有 `/Volumes/DyldSharedCaches/macOS/27.2/` 时跑）：`+[NSColor disabledControlTextColor]` 的七条 call-site 记录与手工解码、Hopper 的 try / catch 注释逐条相同；AppKit 全部带 LSDA 的函数都解析成功。
