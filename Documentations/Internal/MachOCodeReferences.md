@@ -72,4 +72,4 @@ MachOSwiftSection 提案 [0113-cross-reference-recall-gaps](https://github.com/M
 ## 测试
 
 - `MachOCodeReferencesTests`：`ScanShapesFixture` 用 `FixtureCompiler` 汇编出一个库，每个函数就是测试要钉住的指令序列——`SlotAddressScanTests`（取槽地址记在 `add` 上、经它或它的副本再载入不重记、普通的 `adrp; ldr` 照旧）、`InstanceVariableMergePointTests`（两条路径各算一个偏移变量地址、在载入处汇合；没有分支时记在 `add` 上不记在载入上）、`FunctionAddressScanTests`（`adrp; add` 与 `adr` 取函数起点记成引用、函数内部的地址不算、不要求时不记、每个进入的函数都离开一次）；`CoreOnlyScanTests`（核心单独扫描、`IndirectCallEvidence` 只剩三项）、`NearestSymbolTests`（见上一节）、`MalformedExportTrieTests`（导出树里畸形的长度不让读越界或陷入，在子进程里跑）、`SourceScanTests`（上面三条源码扫描）。要带 dyld shared cache 的 arm64 进程的那几条在别处跳过。
-- 其余测试经分析器走，留在 MachOSwiftSection 的 `CrossReferenceAnalysisTests`；本包没有 CI，这里的测试只在本地跑。
+- 其余测试经分析器走，原在 MachOSwiftSection 的 `CrossReferenceAnalysisTests`，已随交叉引用分析移出 MachOSwiftSection；本包没有 CI，这里的测试只在本地跑。
