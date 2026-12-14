@@ -236,9 +236,17 @@ struct CompactUnwindTable {
 struct CompactUnwindEncoding: Hashable {
     let rawValue: UInt32
 
+    private static let hasLanguageSpecificDataArea: UInt32 = 0x4000_0000
     private static let modeMask: UInt32 = 0x0F00_0000
     private static let dwarfMode: UInt32 = 0x0300_0000
     private static let dwarfSectionOffsetMask: UInt32 = 0x00FF_FFFF
+
+    /// Whether the function has a language-specific data area the LSDA
+    /// index lists (`UNWIND_HAS_LSDA`): the unwinder looks the index up only
+    /// then.
+    var hasLanguageSpecificDataArea: Bool {
+        rawValue & Self.hasLanguageSpecificDataArea != 0
+    }
 
     /// For a function unwound through DWARF (`UNWIND_ARM64_MODE_DWARF`), the
     /// offset of its frame description entry in `__eh_frame`; `nil` for any

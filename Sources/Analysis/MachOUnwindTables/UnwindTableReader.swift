@@ -33,8 +33,8 @@ public struct LanguageSpecificDataAreaLocation: Sendable, Hashable {
 /// A function's LSDA is named where the unwinder reads it: for a function
 /// unwound through DWARF, whose compact encoding in `__TEXT,__unwind_info`
 /// names its frame description entry in `__TEXT,__eh_frame`, by that entry;
-/// for any other, by the LSDA index of `__unwind_info`, keyed by the
-/// function's start. An image linked without `__unwind_info` describes its
+/// for any other whose encoding carries `UNWIND_HAS_LSDA`, by the LSDA index
+/// of `__unwind_info`, keyed by the function's start. An image linked without `__unwind_info` describes its
 /// frames in `__eh_frame` alone, whose entries are then searched for the
 /// function's. Knows no language: what a type-table entry names is the
 /// caller's to say.
@@ -76,8 +76,8 @@ public struct UnwindTableReader: Sendable {
         // names its frame description entry, and the unwinder takes the
         // pointer from there — the linker lists such a function in the LSDA
         // index too, but that is not what unwinding reads.
-        if let entry = try table.entry(containingFunctionOffset: functionOffset),
-           let frameDescriptionEntryOffset = entry.encoding.frameDescriptionEntryOffset {
+        guard let entry = try table.entry(containingFunctionOffset: functionOffset) else { return nil }
+        if let frameDescriptionEntryOffset = entry.encoding.frameDescriptionEntryOffset {
             guard let exceptionFrameSection = sectionCursor(named: "__eh_frame", in: image) else {
                 throw .malformedUnwindInfo(reason: "a DWARF-mode encoding in an image without __eh_frame")
             }
@@ -85,7 +85,11 @@ public struct UnwindTableReader: Sendable {
             guard let dataAreaAddress = try frameDescriptionEntries.languageSpecificDataAreaAddress(ofEntryAt: frameDescriptionEntryOffset, functionStart: address) else { return nil }
             return LanguageSpecificDataAreaLocation(address: dataAreaAddress, source: .frameDescriptionEntry)
         }
-        guard let dataAreaOffset = table.languageSpecificDataAreaOffset(ofFunctionAtOffset: functionOffset) else { return nil }
+        // The unwinder reads the LSDA index only for an encoding carrying
+        // `UNWIND_HAS_LSDA` (libunwind's `getInfoFromCompactEncodingSection`).
+        guard entry.encoding.hasLanguageSpecificDataArea,
+              let dataAreaOffset = table.languageSpecificDataAreaOffset(ofFunctionAtOffset: functionOffset)
+        else { return nil }
         return LanguageSpecificDataAreaLocation(address: image.unslidAddress(atHeaderOffset: Int(dataAreaOffset)), source: .compactUnwind)
     }
 

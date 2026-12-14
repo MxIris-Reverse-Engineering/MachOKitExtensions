@@ -13,7 +13,7 @@
 
 1. **镜像有 `__TEXT,__unwind_info`**（`CompactUnwindTable`）：先在 first-level index 与 second-level page（regular 或 compressed）里二分，找到起点所在范围的 compact encoding。
    - 编码是 DWARF 模式（`UNWIND_ARM64_MODE_DWARF`）：低 24 位是 `__eh_frame` 里 FDE 的偏移，LSDA 指针从 FDE 读（来源 `.frameDescriptionEntry`）。
-   - 否则在 LSDA index array 里按起点精确二分（来源 `.compactUnwind`）。起点不是某个函数的开头就没有。
+   - 否则编码带 `UNWIND_HAS_LSDA` 时，在 LSDA index array 里按起点精确二分（来源 `.compactUnwind`）；不带这一位的不查——libunwind 的 `getInfoFromCompactEncodingSection` 就是这样。起点不是某个函数的开头就没有。
 2. **镜像没有 `__unwind_info`**（`-Wl,-no_compact_unwind` 链接）：逐条走 `__eh_frame`，找范围起点等于函数起点的 FDE。
 
 `__unwind_info` 里的函数偏移与 LSDA 偏移都从镜像的 Mach header 起算，cache 里的镜像也一样，换算用 `CodeImage.unslidAddress(atHeaderOffset:)`。节的字节经 `CrossReferenceMemory.bytes(at:length:)` 整节取出，先问 `isMapped`；每次调用都重新找节、在原地二分，不建按镜像的缓存。
