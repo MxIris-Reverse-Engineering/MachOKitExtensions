@@ -74,6 +74,19 @@ public struct UnwindTableReader: Sendable {
         return LanguageSpecificDataAreaLocation(address: address, source: .frameDescriptionEntry)
     }
 
+    /// The language-specific data area of the function starting at
+    /// `address`, parsed; `nil` when the function has none
+    /// (``languageSpecificDataAreaLocation(ofFunctionAt:inImageAt:)``).
+    /// Throws when the area runs past its section, contradicts itself or
+    /// encodes a pointer this reader does not apply.
+    @_spi(Internals) public func languageSpecificDataArea(ofFunctionAt address: UInt64, inImageAt imageIndex: Int) throws(UnwindTableError) -> LanguageSpecificDataArea? {
+        guard let location = try languageSpecificDataAreaLocation(ofFunctionAt: address, inImageAt: imageIndex) else { return nil }
+        guard let cursor = sectionCursor(containing: location.address, in: images.images[imageIndex]) else {
+            throw .malformedLanguageSpecificDataArea(address: location.address, reason: "no readable section of the image holds it")
+        }
+        return try LanguageSpecificDataArea(cursor: cursor, functionStart: address)
+    }
+
     // MARK: - Sections
 
     /// A cursor over the `__TEXT` section `sectionName` of `image`; `nil`
