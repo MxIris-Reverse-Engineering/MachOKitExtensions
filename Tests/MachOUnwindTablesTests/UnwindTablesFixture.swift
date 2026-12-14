@@ -18,6 +18,15 @@ import MachOFixtureSupport
 ///   land at the same pad, in two call-site records with the second's
 ///   between them.
 /// - `_plainFunction` has no landing pad and no language-specific data area.
+/// - `_dwarfDescribedCatch` and `_dwarfDescribedPlain` are assembly, the first
+///   as clang compiles a `catch (...)` around a call: each carries a
+///   `.cfi_escape` (`DW_CFA_GNU_args_size 0`) that compact unwind cannot
+///   express, so the linker gives it a DWARF-mode encoding naming its frame
+///   description entry. The compiler emits no `__eh_frame` on arm64
+///   otherwise, not even when asked with `-femit-dwarf-unwind=always`.
+///   `_dwarfDescribedCatch`'s entry carries an LSDA pointer, through a
+///   common information entry spelling `zPLR`; `_dwarfDescribedPlain` has no
+///   personality and no LSDA (`zR`).
 enum UnwindTablesFixture {
     static let isSupported: Bool = {
         #if os(macOS) && arch(arm64)
@@ -92,22 +101,97 @@ enum UnwindTablesFixture {
         }
         """
 
+    static let dwarfDescribedAssembly = """
+            .section __TEXT,__text,regular,pure_instructions
+
+            .globl _dwarfDescribedCatch
+            .p2align 2
+        _dwarfDescribedCatch:
+        Lfunc_begin0:
+            .cfi_startproc
+            .cfi_personality 155, ___gxx_personality_v0
+            .cfi_lsda 16, Lexception0
+            stp x29, x30, [sp, #-16]!
+            mov x29, sp
+            .cfi_def_cfa w29, 16
+            .cfi_offset w30, -8
+            .cfi_offset w29, -16
+            .cfi_escape 0x2e, 0x00
+        Ltmp0:
+            bl _mayThrow
+        Ltmp1:
+            mov w0, #0
+            ldp x29, x30, [sp], #16
+            ret
+        Ltmp2:
+            bl ___cxa_begin_catch
+            bl ___cxa_end_catch
+            mov w0, #7
+            ldp x29, x30, [sp], #16
+            ret
+        Lfunc_end0:
+            .cfi_endproc
+
+            .globl _dwarfDescribedPlain
+            .p2align 2
+        _dwarfDescribedPlain:
+            .cfi_startproc
+            stp x29, x30, [sp, #-16]!
+            mov x29, sp
+            .cfi_def_cfa w29, 16
+            .cfi_offset w30, -8
+            .cfi_offset w29, -16
+            .cfi_escape 0x2e, 0x00
+            bl _mayThrow
+            ldp x29, x30, [sp], #16
+            ret
+            .cfi_endproc
+
+            .section __TEXT,__gcc_except_tab
+            .p2align 2, 0x0
+        Lexception0:
+            .byte 255
+            .byte 155
+            .uleb128 Lttbase0-Lttbaseref0
+        Lttbaseref0:
+            .byte 1
+            .uleb128 Lcst_end0-Lcst_begin0
+        Lcst_begin0:
+            .uleb128 Ltmp0-Lfunc_begin0
+            .uleb128 Ltmp1-Ltmp0
+            .uleb128 Ltmp2-Lfunc_begin0
+            .byte 1
+            .uleb128 Ltmp1-Lfunc_begin0
+            .uleb128 Lfunc_end0-Ltmp1
+            .byte 0
+            .byte 0
+        Lcst_end0:
+            .byte 1
+            .byte 0
+            .p2align 2, 0x0
+            .long 0
+        Lttbase0:
+            .p2align 2, 0x0
+
+        .subsections_via_symbols
+
+        """
+
+    private static let sourceFiles = [
+        FixtureSourceFile(name: "Shapes.cpp", contents: source),
+        FixtureSourceFile(name: "DwarfDescribed.s", contents: dwarfDescribedAssembly),
+    ]
+
     /// The library, built once per process.
     static func libraryURL() throws -> URL {
-        try FixtureCompiler.shared.dynamicLibrary(named: "UnwindTablesShapes", language: .cPlusPlus, source: source, arguments: ["-O1"])
+        try FixtureCompiler.shared.dynamicLibrary(named: "UnwindTablesShapes", language: .cPlusPlus, sourceFiles: sourceFiles, arguments: ["-O1"])
     }
 
-    /// The same library linked without `__unwind_info`: every frame is
-    /// described by `__eh_frame` alone. On arm64 the compiler writes DWARF
-    /// unwind only when asked, or the library would have no unwind tables
-    /// at all.
+    /// The same library linked without `__unwind_info`: the two
+    /// DWARF-described functions are described by `__eh_frame` alone, and
+    /// the compiled ones by nothing.
     static func libraryWithoutCompactUnwindURL() throws -> URL {
-        try FixtureCompiler.shared.dynamicLibrary(
-            named: "UnwindTablesShapesWithoutCompactUnwind",
-            language: .cPlusPlus,
-            source: source,
-            arguments: ["-O1", "-femit-dwarf-unwind=always", "-Wl,-no_compact_unwind"]
-        )
+        try FixtureCompiler.shared.dynamicLibrary(named: "UnwindTablesShapesWithoutCompactUnwind", language: .cPlusPlus, sourceFiles: sourceFiles, arguments: ["-O1", "-Wl,-no_compact_unwind"])
     }
 
     /// The file at `url` as the only image of a fresh image set.

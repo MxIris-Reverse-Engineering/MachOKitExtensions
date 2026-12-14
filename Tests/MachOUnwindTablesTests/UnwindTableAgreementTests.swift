@@ -36,9 +36,9 @@ struct UnwindTableAgreementTests {
         return (machO, images, images.transientFunctionTable(ofImageAt: 0).starts)
     }
 
-    /// Every function start whose data area `__unwind_info` names is a
-    /// function `llvm-objdump --unwind-info` lists among its LSDA
-    /// descriptors, at the same data area — and every descriptor is found.
+    /// Every function start the reader finds a data area for is a function
+    /// `llvm-objdump --unwind-info` lists among its LSDA descriptors, at the
+    /// same data area — and every descriptor is found.
     @Test func everyDataAreaTheLanguageSpecificDataAreaIndexListsIsFound() throws {
         let (_, images, starts) = try Self.finder()
         let headerAddress = images.images[0].headerAddress
@@ -48,7 +48,8 @@ struct UnwindTableAgreementTests {
         let reader = UnwindTableReader(images: images)
         var found: [UInt32: UInt32] = [:]
         for start in starts {
-            guard let location = try reader.languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0), location.source == .compactUnwind else { continue }
+            // A DWARF-mode function is listed too, and read from its entry.
+            guard let location = try reader.languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0) else { continue }
             found[UInt32(start - headerAddress)] = UInt32(location.address - headerAddress)
         }
 
@@ -63,9 +64,9 @@ struct UnwindTableAgreementTests {
     /// and none listed without one gets a data area from its entry.
     ///
     /// In Finder every entry with an LSDA belongs to a function compact
-    /// unwind also describes, its LSDA in the index too; the functions
+    /// unwind also describes, its LSDA in the index too; the 178 functions
     /// unwound through DWARF carry none. So this pins the agreement of the
-    /// two tables and that every DWARF-mode entry reads without error; the
+    /// two tables and that every DWARF-mode entry reads without error; an
     /// entry's own LSDA pointer is read in `FrameDescriptionEntryTests`.
     @Test func everyDataAreaAFrameDescriptionEntryNamesIsFound() throws {
         let (_, images, _) = try Self.finder()

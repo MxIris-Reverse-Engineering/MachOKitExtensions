@@ -6,61 +6,82 @@ import MachOFixtureSupport
 @_spi(Internals) import MachOCodeReferences
 @_spi(Internals) import MachOUnwindTables
 
-/// A function described only in `__eh_frame` takes its language-specific
-/// data area from its frame description entry. The fixture library linked
-/// with `-no_compact_unwind` has no `__unwind_info`, so every function is.
+/// A function unwound through DWARF takes its language-specific data area
+/// from its frame description entry, as the unwinder does: the fixture's
+/// two assembly functions, whose compact encodings name their entries, and
+/// the same two in the library linked without `__unwind_info`, where the
+/// entries are searched for.
 @Suite(.enabled(if: UnwindTablesFixture.isSupported, "the fixture is linked for arm64"))
 struct FrameDescriptionEntryTests {
-    private static func dwarfOnlyLibrary() throws -> (machO: MachOFile, images: CodeImageSet) {
-        let library = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryWithoutCompactUnwindURL())
-        try #require(UnwindTablesFixture.sectionRange(named: "__unwind_info", in: library.machO) == nil, "the linker wrote __unwind_info anyway")
-        try #require(UnwindTablesFixture.sectionRange(named: "__eh_frame", in: library.machO) != nil, "the linker wrote no __eh_frame")
-        return library
-    }
-
-    /// A function with a landing pad takes its data area from its entry's
-    /// augmentation data, and the area lies in `__gcc_except_tab`.
-    @Test func aDwarfDescribedFunctionTakesItsDataAreaFromItsFrameDescriptionEntry() throws {
-        let (machO, images) = try Self.dwarfOnlyLibrary()
-        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_catchesRuntimeError", in: machO)
-        let location = try #require(try UnwindTableReader(images: images).languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0))
+    /// The DWARF-mode function's data area comes from its entry, lies in
+    /// `__gcc_except_tab`, and reads as the one `try` around one call it
+    /// was compiled from: a catch of everything, then the rest of the
+    /// function with no landing pad.
+    @Test func aDwarfModeFunctionTakesItsDataAreaFromItsFrameDescriptionEntry() throws {
+        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryURL())
+        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedCatch", in: machO)
+        let reader = UnwindTableReader(images: images)
+        let location = try #require(try reader.languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0))
 
         #expect(location.source == .frameDescriptionEntry)
         let exceptionTable = try #require(UnwindTablesFixture.sectionRange(named: "__gcc_except_tab", in: machO))
         #expect(exceptionTable.contains(location.address))
+        let dataArea = try #require(try reader.languageSpecificDataArea(ofFunctionAt: start, inImageAt: 0))
+        #expect(Self.relativeCallSites(of: dataArea, start: start) == Self.dwarfDescribedCatchCallSites)
     }
 
-    /// A function whose entry hangs off a common information entry with no
-    /// LSDA encoding has no data area.
+    /// A DWARF-mode function whose entry hangs off a common information
+    /// entry with no LSDA encoding has no data area.
     @Test func aCommonInformationEntryWithoutAnLSDAEncodingGivesNoDataArea() throws {
-        let (machO, images) = try Self.dwarfOnlyLibrary()
-        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_plainFunction", in: machO)
+        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryURL())
+        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedPlain", in: machO)
 
-        #expect(try UnwindTableReader(images: images).languageSpecificDataArea(ofFunctionAt: start, inImageAt: 0) == nil)
+        #expect(try UnwindTableReader(images: images).languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0) == nil)
     }
 
-    /// The same code reaches the same data area by either table: each
-    /// function's call-site records, counted from its start, agree.
-    @Test func eitherTableGivesTheSameDataArea() throws {
-        let compact = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryURL())
-        let dwarfOnly = try Self.dwarfOnlyLibrary()
-        for name in ["_catchesRuntimeError", "_catchesEverything", "_cleansUp", "_catchesInOrder", "_sharesALandingPad"] {
-            let compactRecords = try Self.relativeCallSites(ofFunctionNamed: name, in: compact)
-            let dwarfOnlyRecords = try Self.relativeCallSites(ofFunctionNamed: name, in: dwarfOnly)
-            #expect(compactRecords.map(\.range) == dwarfOnlyRecords.map(\.range), "\(name)")
-            #expect(compactRecords.map(\.landingPad) == dwarfOnlyRecords.map(\.landingPad), "\(name)")
-            #expect(compactRecords.map(\.actionCount) == dwarfOnlyRecords.map(\.actionCount), "\(name)")
-        }
+    /// Without `__unwind_info`, the entry starting at the function is
+    /// searched for, and gives the same data area; a function no entry
+    /// covers has none.
+    @Test func anImageWithoutUnwindInfoSearchesItsFrameDescriptionEntries() throws {
+        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: UnwindTablesFixture.libraryWithoutCompactUnwindURL())
+        try #require(UnwindTablesFixture.sectionRange(named: "__unwind_info", in: machO) == nil, "the linker wrote __unwind_info anyway")
+        let reader = UnwindTableReader(images: images)
+
+        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedCatch", in: machO)
+        let location = try #require(try reader.languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0))
+        #expect(location.source == .frameDescriptionEntry)
+        let dataArea = try #require(try reader.languageSpecificDataArea(ofFunctionAt: start, inImageAt: 0))
+        #expect(Self.relativeCallSites(of: dataArea, start: start) == Self.dwarfDescribedCatchCallSites)
+
+        let plainStart = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedPlain", in: machO)
+        #expect(try reader.languageSpecificDataAreaLocation(ofFunctionAt: plainStart, inImageAt: 0) == nil)
+        let compiledStart = try UnwindTablesFixture.address(ofSymbolNamed: "_catchesRuntimeError", in: machO)
+        #expect(try reader.languageSpecificDataAreaLocation(ofFunctionAt: compiledStart, inImageAt: 0) == nil, "a compiled function has no entry to be found")
     }
 
-    /// A function's call-site records with every address counted from the
-    /// function's start, and how many actions each names: the type-table
-    /// entries themselves lie elsewhere in the two libraries.
-    private static func relativeCallSites(ofFunctionNamed name: String, in library: (machO: MachOFile, images: CodeImageSet)) throws -> [(range: Range<UInt64>, landingPad: UInt64?, actionCount: Int)] {
-        let start = try UnwindTablesFixture.address(ofSymbolNamed: name, in: library.machO)
-        let dataArea = try #require(try UnwindTableReader(images: library.images).languageSpecificDataArea(ofFunctionAt: start, inImageAt: 0), "\(name) has no data area")
-        return dataArea.callSites.map { callSite in
-            ((callSite.addresses.lowerBound - start) ..< (callSite.addresses.upperBound - start), callSite.landingPad.map { $0 - start }, callSite.actions.count)
+    // MARK: - Helpers
+
+    /// `_dwarfDescribedCatch`'s records, counted from its start: the call at
+    /// +8 catches everything at the landing pad at +0x18; the rest of the
+    /// function, from +0xc to its end at +0x2c, lets exceptions through.
+    private static let dwarfDescribedCatchCallSites = [
+        RelativeCallSite(range: 0x8 ..< 0xC, landingPad: 0x18, actions: [.catchType(nil)]),
+        RelativeCallSite(range: 0xC ..< 0x2C, landingPad: nil, actions: []),
+    ]
+
+    private struct RelativeCallSite: Equatable {
+        let range: Range<UInt64>
+        let landingPad: UInt64?
+        let actions: [CallSiteAction]
+    }
+
+    private static func relativeCallSites(of dataArea: LanguageSpecificDataArea, start: UInt64) -> [RelativeCallSite] {
+        dataArea.callSites.map { callSite in
+            RelativeCallSite(
+                range: (callSite.addresses.lowerBound - start) ..< (callSite.addresses.upperBound - start),
+                landingPad: callSite.landingPad.map { $0 - start },
+                actions: callSite.actions
+            )
         }
     }
 }
