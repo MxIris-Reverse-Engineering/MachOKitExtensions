@@ -1,0 +1,94 @@
+import Foundation
+import MachOKit
+@_spi(Internals) import MachOCodeReferences
+
+/// Where a function's language-specific data area lies, and which table
+/// said so.
+@_spi(Internals)
+public struct LanguageSpecificDataAreaLocation: Sendable, Hashable {
+    /// The table that names a function's language-specific data area.
+    @_spi(Internals)
+    public enum Source: Sendable, Hashable {
+        /// The LSDA index of `__unwind_info`.
+        case compactUnwind
+        /// The frame description entry in `__eh_frame` the function's compact
+        /// encoding names: a function unwound through DWARF.
+        case frameDescriptionEntry
+    }
+
+    /// The unslid address of the language-specific data area.
+    @_spi(Internals) public let address: UInt64
+    @_spi(Internals) public let source: Source
+
+    @_spi(Internals) public init(address: UInt64, source: Source) {
+        self.address = address
+        self.source = source
+    }
+}
+
+/// Reads the unwind tables of an image set's images: where a function's
+/// language-specific data area (LSDA) lies — the table of the exception
+/// ranges its landing pads catch — and what it says.
+///
+/// A function's LSDA is named by `__TEXT,__unwind_info`: its LSDA index lists
+/// every function with one, keyed by the function's start. Knows no
+/// language: what a type-table entry names is the caller's to say.
+///
+/// Nothing is cached: every call finds the image's sections and searches
+/// their tables in place, which takes a few binary searches.
+@_spi(Internals)
+public struct UnwindTableReader: Sendable {
+    @_spi(Internals) public let images: CodeImageSet
+
+    @_spi(Internals) public init(images: CodeImageSet) {
+        self.images = images
+    }
+
+    /// Where the language-specific data area of the function starting at
+    /// `address` lies; `nil` when the image has no `__unwind_info`, or no
+    /// table names an LSDA for a function starting there.
+    ///
+    /// - Parameters:
+    ///   - address: The unslid address of the function's first instruction.
+    ///   - imageIndex: The index in ``images`` of the image holding it.
+    @_spi(Internals) public func languageSpecificDataAreaLocation(ofFunctionAt address: UInt64, inImageAt imageIndex: Int) throws(UnwindTableError) -> LanguageSpecificDataAreaLocation? {
+        guard images.images.indices.contains(imageIndex) else { throw .noImage(at: imageIndex) }
+        let image = images.images[imageIndex]
+        guard address >= image.headerAddress, address - image.headerAddress <= UInt64(UInt32.max) else { return nil }
+        let functionOffset = UInt32(address - image.headerAddress)
+        guard let unwindInfo = sectionCursor(named: "__unwind_info", in: image) else { return nil }
+        let table = try CompactUnwindTable(bytes: unwindInfo.bytes, sectionAddress: unwindInfo.baseAddress)
+        if let dataAreaOffset = table.languageSpecificDataAreaOffset(ofFunctionAtOffset: functionOffset) {
+            return LanguageSpecificDataAreaLocation(address: image.unslidAddress(atHeaderOffset: Int(dataAreaOffset)), source: .compactUnwind)
+        }
+        return nil
+    }
+
+    // MARK: - Sections
+
+    /// A cursor over the `__TEXT` section `sectionName` of `image`; `nil`
+    /// when the image has none or its bytes cannot be read.
+    func sectionCursor(named sectionName: String, in image: CodeImage) -> ByteCursor? {
+        guard let section = image.reader.sections64.first(where: { $0.segmentName == "__TEXT" && $0.sectionName == sectionName }) else { return nil }
+        return cursor(over: section, in: image)
+    }
+
+    /// A cursor over the section of `image` holding `address`, positioned at
+    /// it; `nil` when no section holds it or its bytes cannot be read.
+    func sectionCursor(containing address: UInt64, in image: CodeImage) -> ByteCursor? {
+        guard let section = image.reader.sections64.first(where: { address >= UInt64($0.address) && address - UInt64($0.address) < UInt64($0.size) }),
+              let cursor = cursor(over: section, in: image)
+        else { return nil }
+        return cursor.moved(to: Int(address - UInt64(section.address)))
+    }
+
+    private func cursor(over section: Section64, in image: CodeImage) -> ByteCursor? {
+        guard section.size > 0 else { return nil }
+        let sectionAddress = UInt64(section.address)
+        let runtimeAddress = image.runtimeAddress(ofUnslid: sectionAddress)
+        guard images.isMapped(runtimeAddress: runtimeAddress, length: UInt(section.size)),
+              let bytes = images.memory.bytes(at: runtimeAddress, length: section.size)
+        else { return nil }
+        return ByteCursor(bytes: bytes, baseAddress: sectionAddress)
+    }
+}

@@ -141,6 +141,16 @@ let package = Package(
             name: "MachODisassembly",
             targets: ["MachODisassembly"]
         ),
+        // A function's unwind tables: where `__unwind_info` or `__eh_frame`
+        // puts its language-specific data area, and the exception ranges,
+        // landing pads and type-table entries that area lists. Knows no
+        // language, and is `@_spi(Internals)` like the core it reads image
+        // memory through (MachOSwiftSection proposal
+        // `annotated-disassembly-exceptions-and-branch-sources`).
+        .library(
+            name: "MachOUnwindTables",
+            targets: ["MachOUnwindTables"]
+        ),
         // C++ symbol names taken apart, and an image's C++ symbols arranged
         // by the scopes they sit in. Not part of `MachOFoundation`: it
         // carries a C++ demangler that most clients have no use for.
@@ -352,6 +362,16 @@ let package = Package(
             ],
             path: "Sources/Analysis/MachODisassembly"
         ),
+        // A function's unwind tables, read in place: no Capstone, no
+        // language, only the core's images and memory.
+        .target(
+            name: "MachOUnwindTables",
+            dependencies: [
+                "MachOCodeReferences",
+                "MachOKit",
+            ],
+            path: "Sources/Analysis/MachOUnwindTables"
+        ),
         // LLVM's Itanium demangler, vendored verbatim from libc++abi under
         // `ItaniumDemangle/` (Apache-2.0 WITH LLVM-exception), behind a plain
         // C interface, so that Swift reads C++ names without C++
@@ -460,6 +480,16 @@ let package = Package(
                 "MachODisassembly",
                 "MachOCodeReferences",
                 "ARM64InstructionDecoding",
+                "MachOKitExtensions",
+                "MachOKit",
+            ]
+        ),
+        .testTarget(
+            name: "MachOUnwindTablesTests",
+            dependencies: [
+                "MachOFixtureSupport",
+                "MachOUnwindTables",
+                "MachOCodeReferences",
                 "MachOKitExtensions",
                 "MachOKit",
             ]

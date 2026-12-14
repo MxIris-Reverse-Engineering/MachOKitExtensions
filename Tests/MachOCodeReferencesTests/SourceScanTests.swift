@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// What `MachOCodeReferences` and `MachODisassembly` may and may not spell,
+/// What `MachOCodeReferences`, `MachODisassembly` and `MachOUnwindTables` may and may not spell,
 /// checked on their source: they know no language, read image memory only
 /// through `CrossReferenceMemory`, and strip pointers with the platform's
 /// mask. The language layers that plug into the core (MachOObjCSection's
@@ -81,6 +81,14 @@ struct SourceScanTests {
         #expect(fileNames.contains("ReferenceScanner.swift"))
     }
 
+    /// The unwind tables are held to the core's rules too: no language, no
+    /// address turned into a pointer, no address mask.
+    @Test func theScansReadTheUnwindTables() throws {
+        let fileNames = try Self.moduleSourceFiles().map(\.lastPathComponent)
+        #expect(fileNames.contains("UnwindTableReader.swift"))
+        #expect(fileNames.contains("CompactUnwindTable.swift"))
+    }
+
     /// The scans must see what they look for, and nothing else — their
     /// silence proves nothing otherwise.
     @Test func theScansDiscriminate() {
@@ -142,6 +150,10 @@ struct SourceScanTests {
         // Decodes with Capstone and reads through the core's function tables
         // (MachOSwiftSection proposal function-catalog-and-annotated-disassembly).
         ("Sources/Analysis/MachODisassembly", 3),
+        // Reads a function's unwind tables through the core's images and
+        // memory (MachOSwiftSection proposal
+        // annotated-disassembly-exceptions-and-branch-sources).
+        ("Sources/Analysis/MachOUnwindTables", 4),
     ]
 
     /// Every Swift file of the scanned modules.
