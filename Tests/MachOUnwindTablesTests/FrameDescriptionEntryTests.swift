@@ -59,6 +59,46 @@ struct FrameDescriptionEntryTests {
         #expect(try reader.languageSpecificDataAreaLocation(ofFunctionAt: compiledStart, inImageAt: 0) == nil, "a compiled function has no entry to be found")
     }
 
+    /// An augmentation letter no unwinder knows is passed over, as the
+    /// unwinder passes it over: the signal frame's `zPLRS` rewritten to
+    /// `zPLRX` still gives the data area.
+    @Test func anUnknownAugmentationLetterIsIgnoredAsTheUnwinderDoes() throws {
+        let patched = try CompiledFixtureCopies.patchedCopy(of: UnwindTablesFixture.libraryURL()) { bytes, _ in
+            let augmentation = Data("zPLRS\u{0}".utf8)
+            guard let range = bytes.range(of: augmentation) else {
+                throw CompiledFixtureCopies.Failure(description: "no zPLRS common information entry")
+            }
+            bytes[range.lowerBound + 4] = UInt8(ascii: "X")
+            guard bytes.range(of: augmentation) == nil else {
+                throw CompiledFixtureCopies.Failure(description: "more than one zPLRS common information entry")
+            }
+        }
+        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: patched)
+        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedSignalFrame", in: machO)
+        let location = try #require(try UnwindTableReader(images: images).languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0))
+
+        #expect(location.source == .frameDescriptionEntry)
+    }
+
+    /// An entry whose 64-bit length runs past the address space is an error
+    /// of the image, not a crash: the search over `__eh_frame` meets it
+    /// first.
+    @Test func anEntryLengthPastTheAddressSpaceIsAnError() throws {
+        let patched = try CompiledFixtureCopies.patchedCopy(of: UnwindTablesFixture.libraryWithoutCompactUnwindURL()) { bytes, file in
+            guard let ehFrame = file.sections64.first(where: { $0.segmentName == "__TEXT" && $0.sectionName == "__eh_frame" }) else {
+                throw CompiledFixtureCopies.Failure(description: "the library has no __eh_frame")
+            }
+            CompiledFixtureCopies.write(UInt32.max, at: ehFrame.offset, in: &bytes)
+            CompiledFixtureCopies.write(UInt64(Int64.max), at: ehFrame.offset + 4, in: &bytes)
+        }
+        let (machO, images) = try UnwindTablesFixture.images(ofFileAt: patched)
+        let start = try UnwindTablesFixture.address(ofSymbolNamed: "_dwarfDescribedCatch", in: machO)
+
+        #expect(throws: UnwindTableError.self) {
+            try UnwindTableReader(images: images).languageSpecificDataAreaLocation(ofFunctionAt: start, inImageAt: 0)
+        }
+    }
+
     // MARK: - Helpers
 
     /// `_dwarfDescribedCatch`'s records, counted from its start: the call at

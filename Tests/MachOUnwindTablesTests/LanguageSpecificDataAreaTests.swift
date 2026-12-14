@@ -164,6 +164,66 @@ struct LanguageSpecificDataAreaTests {
         }
     }
 
+    /// A range whose length wraps past the end of the address space is an
+    /// error, not a range ending before it starts.
+    @Test func aRangeWhoseEndWrapsIsAnError() {
+        #expect(throws: UnwindTableError.self) {
+            try Self.parse([
+                0xFF, 0xFF,
+                0x0B, 0x0D,  // call sites in sdata4, 13 bytes of them
+                0x00, 0x00, 0x00, 0x00,  // start +0
+                0xFF, 0xFF, 0xFF, 0xFF,  // length -1
+                0x00, 0x00, 0x00, 0x00,  // no landing pad
+                0x00,
+            ])
+        }
+    }
+
+    /// The largest ULEB128 a table can spell, `Int.max`, as each of the
+    /// offsets positions are computed from: the type table's end, the
+    /// call-site table's length, a record's action.
+    @Test func anOffsetPastTheAddressSpaceIsAnError() {
+        let intMaximum: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+        #expect(throws: UnwindTableError.self, "type-table offset") {
+            try Self.parse([0xFF, 0x03] + intMaximum + [0x01, 0x00])
+        }
+        #expect(throws: UnwindTableError.self, "call-site table length") {
+            try Self.parse([0xFF, 0xFF, 0x01] + intMaximum)
+        }
+        #expect(throws: UnwindTableError.self, "action") {
+            try Self.parse([0xFF, 0xFF, 0x01, 0x0C, 0x00, 0x04, 0x08] + intMaximum)
+        }
+    }
+
+    /// A type filter whose entry lies past the address space (2^61 entries of
+    /// four bytes) is an error.
+    @Test func aTypeFilterPastTheAddressSpaceIsAnError() {
+        #expect(throws: UnwindTableError.self) {
+            try Self.parse([
+                0xFF,
+                0x03, 0x0E,
+                0x01, 0x04,
+                0x00, 0x04, 0x08, 0x01,
+                0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x20,  // type filter 2^61
+                0x00,
+            ])
+        }
+    }
+
+    /// A nine-byte SLEB128 whose last byte carries the sign is extended
+    /// through bit 63: -2^62, a filter as negative as any can be.
+    @Test func aNineByteSignedValueIsSignExtended() throws {
+        let dataArea = try Self.parse([
+            0xFF, 0xFF,
+            0x01, 0x04,
+            0x00, 0x04, 0x08, 0x01,
+            0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40,  // type filter -2^62
+            0x00,
+        ])
+
+        #expect(dataArea.callSites.map(\.actions) == [[.exceptionSpecification(filter: -(1 << 62))]])
+    }
+
     /// A call-site encoding of an unknown format is an error naming it.
     @Test func anUnknownPointerEncodingIsAnError() {
         #expect(throws: UnwindTableError.unsupportedPointerEncoding(0x0D)) {

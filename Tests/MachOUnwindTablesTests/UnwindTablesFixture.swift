@@ -27,6 +27,9 @@ import MachOFixtureSupport
 ///   `_dwarfDescribedCatch`'s entry carries an LSDA pointer, through a
 ///   common information entry spelling `zPLR`; `_dwarfDescribedPlain` has no
 ///   personality and no LSDA (`zR`).
+/// - `_dwarfDescribedSignalFrame` is `_dwarfDescribedCatch` marked a signal
+///   frame: its common information entry spells `zPLRS`, the one a test
+///   rewrites to an augmentation letter no unwinder knows.
 enum UnwindTablesFixture {
     static let isSupported: Bool = {
         #if os(macOS) && arch(arm64)
@@ -171,6 +174,62 @@ enum UnwindTablesFixture {
             .p2align 2, 0x0
             .long 0
         Lttbase0:
+            .p2align 2, 0x0
+
+            .section __TEXT,__text,regular,pure_instructions
+            .globl _dwarfDescribedSignalFrame
+            .p2align 2
+        _dwarfDescribedSignalFrame:
+        Lfunc_begin1:
+            .cfi_startproc
+            .cfi_personality 155, ___gxx_personality_v0
+            .cfi_lsda 16, Lexception1
+            .cfi_signal_frame
+            stp x29, x30, [sp, #-16]!
+            mov x29, sp
+            .cfi_def_cfa w29, 16
+            .cfi_offset w30, -8
+            .cfi_offset w29, -16
+            .cfi_escape 0x2e, 0x00
+        Ltmp3:
+            bl _mayThrow
+        Ltmp4:
+            mov w0, #0
+            ldp x29, x30, [sp], #16
+            ret
+        Ltmp5:
+            bl ___cxa_begin_catch
+            bl ___cxa_end_catch
+            mov w0, #8
+            ldp x29, x30, [sp], #16
+            ret
+        Lfunc_end1:
+            .cfi_endproc
+
+            .section __TEXT,__gcc_except_tab
+            .p2align 2, 0x0
+        Lexception1:
+            .byte 255
+            .byte 155
+            .uleb128 Lttbase1-Lttbaseref1
+        Lttbaseref1:
+            .byte 1
+            .uleb128 Lcst_end1-Lcst_begin1
+        Lcst_begin1:
+            .uleb128 Ltmp3-Lfunc_begin1
+            .uleb128 Ltmp4-Ltmp3
+            .uleb128 Ltmp5-Lfunc_begin1
+            .byte 1
+            .uleb128 Ltmp4-Lfunc_begin1
+            .uleb128 Lfunc_end1-Ltmp4
+            .byte 0
+            .byte 0
+        Lcst_end1:
+            .byte 1
+            .byte 0
+            .p2align 2, 0x0
+            .long 0
+        Lttbase1:
             .p2align 2, 0x0
 
         .subsections_via_symbols
