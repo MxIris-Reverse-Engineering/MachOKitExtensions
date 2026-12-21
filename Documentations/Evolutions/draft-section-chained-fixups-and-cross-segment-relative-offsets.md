@@ -280,19 +280,23 @@ public func advanceAddress(_ offset: Int, by delta: Int) -> Int {
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，原有 17/25-bit 与新增 22-bit 用例全部通过
    - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，`Executed 13 tests, with 1 test skipped and 0 failures`（覆盖 22-bit、macOS `0xFFFF_FE00...` 17-bit、iOS 25-bit、16/24-bit 与多段乱序）。
 
-3. **`MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移并同步 `highHalfCanonicalMask`** —— 改动地图第 5、6、7、8 行
+3. **[已完成] `MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移并同步 `highHalfCanonicalMask`** —— 改动地图第 5、6、7、8 行
    - 依赖：步骤 2
    - 行为：文件模式下跨 `__DATA` BSS 空洞进入后续段的相对直接/间接指针准确解析到目标文件偏移；同段指针与 dyld shared cache 镜像行为不变；`MachORepresentableWithCache.stripPointerTags(of:)` 同步支持 22-bit 高半区掩码不遮蔽 `MachOKit`
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKitExtensions --filter CrossSegmentRelativePointerTests` → 退出码 0，跨 BSS 空洞用例、同段快路径与 22-bit 掩码用例全通过
-   - 证据：
+   - 证据：Ultra 对着 `MachOKit-SectionChainedFixups` 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKitExtensions --filter 'CrossSegmentRelativePointerTests|ReaderKindCastScanTests|FileMappingTests'` → 退出码 0，`Test run with 19 tests in 3 suites passed`（其中 `CrossSegmentRelativePointerTests` 13/13 全绿，覆盖正负跨 BSS、fat slice、32-bit、高半区、wrapper 与 22-bit 掩码）。
 
-C1. **检查点：真实固件双样本零报错端到端验证** —— 依赖：步骤 1、2、3
+C1. **[已完成] 检查点：真实固件双样本零报错端到端验证** —— 依赖：步骤 1、2、3
    - 验收：在本地依赖模式下对真实解包的 `roottask` 与 `sharedcache`（含 `(__TEXT, __chain_fixups)` 与 `__DATA` BSS → `__PDATA` 布局）运行 `MachOSwiftSection` 完整类型 dump → 两个样本的 `DemanglingError` 与 `FileIOError` 均为 **0**（对比基线 1,046 与 4,005），且 `MachOKitExtensions` 全套回归测试通过
-   - 证据：
+   - 证据：Ultra 以新分支编辑依赖编译 `swift-section` 并 dump 真实未打补丁样本 → 退出码均 0：`t8150`（Type 3）`roottask` 16,377 行 / `sharedcache` 72,317 行、`t8140`（Type 4）`roottask` 17,880 行 / `sharedcache` 83,808 行，四样本 `DemanglingError = 0`、`FileIOError = 0`、`stderr = 0`；`MachOKitExtensions` 全量 11 个测试目标中 10 个全绿（`CPlusPlusSymbolsTests` 的 `ImagePointerSlotsTests` 23/35686 差异经 `7d0de6b` 基线对照证实为基线既有失败）。
 
 ## 实测结果
 
-实现后填写。
+- **`MachOKit`**（Ultra，`queued-build swift test --filter 'FilesetMachOTests|SectionChainedFixupsTests'`）：退出码 0，13 项测试全部通过（1 项 opt-in fileset 跳过），零警告。
+- **`MachOKitExtensions`**（Ultra，`queued-build swift test` 对着新 `MachOKit` 分支）：`CrossSegmentRelativePointerTests`（13/13）、`ReaderKindCastScanTests`（2/2）、`FileMappingTests`（4/4）等 10 个测试目标全绿；仅 `CPlusPlusSymbolsTests` 的 `ImagePointerSlotsTests.cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 存在 23/35686 处既有基线差异（已在前置提交 `7d0de6b` 同机同条件复现出完全相同的 23 处差异）。
+- **端到端真实固件 `MachOSwiftSection` `swift-section dump`**（Ultra，不打任何补丁直读解包隔室）：
+  - iOS 26.5.2（Type 3 `t8150`）：`APP/roottask` 16,377 行、**0 错误**（基线 1,046）；`APP/sharedcache` 72,317 行、**0 错误**（基线 4,005）
+  - macOS 27.0（Type 4 `t8140`）：`APP/roottask` 17,880 行、**0 错误**；`APP/sharedcache` 83,808 行、**0 错误**
 
 ## 决策日志
 
@@ -305,3 +309,4 @@ C1. **检查点：真实固件双样本零报错端到端验证** —— 依赖�
 | 2026-12-21 | 开始实现 | 用户批准开工；可选工序：用了每步交给 subagent、带验收；双仓功能分支叠在各自 `feature/kernelcache-and-non-rtti-cplusplus-classes` 之上。 |
 | 2026-12-21 | 步骤 1 细节 | `MachOFile`/`MachOImage` 额外过滤 zerofill 节、`header.isInDyldCache`、`header.fileType == .fileset` 与落入 Mach-O 头部的越界节；`MachOImage` 用 `UInt(bitPattern: ptr)` 叠加无符号段内偏移以避开高半区 `vmaddrSlide` 强转 trap。 |
 | 2026-12-21 | 步骤 2 细节与同类同步 | 对照 Apple OSS xnu 确认 macOS `ARM_LARGE_MEMORY` 段起于 `0xFFFF_FE00...`（`leadingOneBitCount == 23`）但 `T1SZ_BOOT == 17`，因此 `leadingOneBitCount == 23` 保留 17-bit 掩码、下限夹取至 16 位以守住 `(minAddr \| mask) == minAddr`；步骤 2 顺带查出 `MachOKitExtensions` 的 `MachORepresentableWithCache+.swift` 存在同名遮蔽副本，纳入步骤 3 同批对齐。 |
+| 2026-12-21 | 步骤 3 细节 | `MachOFile.advanceFileOffset(_:byVirtualDelta:)` 定为 `package` 访问级别供 `MachOReading` 调用而不扩大公开 API 面；`SegmentFileMapping` 存 `virtualMemorySize` 与 `min(fileSize, virtualMemorySize)` 守卫段尾溢出与畸形段，并同步更新 `Documentations/Internal/ReadingContextAbstraction.md`。 |
