@@ -124,14 +124,27 @@ public final class CPlusPlusClassIndexStore: Sendable {
     /// Drops the image's index; the next query builds it again.
     public func remove(for machO: some MachORepresentableWithCache) {
         cache.remove(for: machO)
+        if let image = IndexedImage(machO) {
+            if case .file(let file) = image, file.isLoadedFromFileset {
+                // Keep the shared outer fileset locator alive for sibling entries.
+            } else {
+                locators.remove(for: image)
+            }
+        }
     }
 
     func storage(in machO: some MachORepresentableWithCache) -> Storage? {
         let generation = providerRegistry.generation
         dropIndexesBuiltBefore(generation: generation)
         guard let storage = cache.storage(in: machO, buildUsing: { machO in
-            IndexedImage(machO).map {
-                Storage(image: $0, symbolStore: symbolStore, providerSnapshot: providerRegistry.snapshot())
+            IndexedImage(machO).map { image in
+                let locator = locators.locator(for: image, dependencySearchPaths: [])
+                return Storage(
+                    image: image,
+                    symbolStore: symbolStore,
+                    locator: locator,
+                    providerSnapshot: providerRegistry.snapshot()
+                )
             }
         }) else {
             return nil
@@ -139,8 +152,14 @@ public final class CPlusPlusClassIndexStore: Sendable {
         guard storage.providerGeneration < generation else { return storage }
         cache.remove(for: machO)
         return cache.storage(in: machO) { machO in
-            IndexedImage(machO).map {
-                Storage(image: $0, symbolStore: symbolStore, providerSnapshot: providerRegistry.snapshot())
+            IndexedImage(machO).map { image in
+                let locator = locators.locator(for: image, dependencySearchPaths: [])
+                return Storage(
+                    image: image,
+                    symbolStore: symbolStore,
+                    locator: locator,
+                    providerSnapshot: providerRegistry.snapshot()
+                )
             }
         }
     }
@@ -232,12 +251,12 @@ extension CPlusPlusClassIndexStore {
         init(
             image: IndexedImage,
             symbolStore: CPlusPlusSymbolIndexStore,
+            locator: BaseClassLocator,
             providerSnapshot: CPlusPlusClassProviderRegistry.Snapshot
         ) {
             self.providerGeneration = providerSnapshot.generation
             let machO = image.representable
             let slots = ImagePointerSlots(image: image)
-            let locator = BaseClassLocator(root: image, dependencySearchPaths: [])
             let cacheImageLocator: CacheImageLocator? = if case .file(let file) = image, file.cache != nil {
                 CacheImageLocator(cacheOf: file)
             } else {
@@ -679,8 +698,9 @@ extension IndexedImage {
     }
 }
 
-/// The locators of a store, one per image and set of search paths, so that
-/// a query does not locate the same libraries again.
+/// The locators of a store, one per image (or outer fileset container) and set
+/// of search paths, so that a query does not locate the same libraries again
+/// and sibling kexts in one `MH_FILESET` share a single `FilesetImageLocator`.
 final class LocatorCache: Sendable {
     private struct Key: Hashable {
         let imageKey: AnyHashable
@@ -689,8 +709,21 @@ final class LocatorCache: Sendable {
 
     private let locatorsByKey = Mutex<[Key: BaseClassLocator]>([:])
 
+    private static func locatorScopeKey(for image: IndexedImage) -> AnyHashable {
+        if case .file(let file) = image, let fileset = file.fileset {
+            return AnyHashable(fileset.identifier)
+        }
+        return image.key
+    }
+
     func locator(for image: IndexedImage, dependencySearchPaths: [DependencySearchPath]?) -> BaseClassLocator {
-        let key = Key(imageKey: image.key, dependencySearchPaths: dependencySearchPaths)
+        let effectiveSearchPaths: [DependencySearchPath]?
+        if case .file(let file) = image, file.isLoadedFromFileset || file.header.fileType == .fileset {
+            effectiveSearchPaths = nil
+        } else {
+            effectiveSearchPaths = dependencySearchPaths
+        }
+        let key = Key(imageKey: Self.locatorScopeKey(for: image), dependencySearchPaths: effectiveSearchPaths)
         // The key is not `Sendable`: its image key is an `AnyHashable` (of an
         // identifier that can hold a pointer), and `withLock` refuses to
         // store a non-`Sendable` value this thread still holds. Made here,
@@ -700,9 +733,16 @@ final class LocatorCache: Sendable {
             if let existing = locatorsByKey[key] {
                 return existing
             }
-            let created = BaseClassLocator(root: image, dependencySearchPaths: dependencySearchPaths)
+            let created = BaseClassLocator(root: image, dependencySearchPaths: effectiveSearchPaths)
             locatorsByKey[key] = created
             return created
+        }
+    }
+
+    func remove(for image: IndexedImage) {
+        let scopeKey = Self.locatorScopeKey(for: image)
+        locatorsByKey.withLockUnchecked { locatorsByKey in
+            locatorsByKey = locatorsByKey.filter { $0.key.imageKey != scopeKey }
         }
     }
 }

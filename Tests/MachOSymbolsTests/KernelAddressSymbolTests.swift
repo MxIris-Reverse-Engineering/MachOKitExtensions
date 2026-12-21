@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import MachOKit
-import MachOKitExtensions
+@testable import MachOKitExtensions
 @_spi(Internals) @testable import MachOSymbols
 
 @Suite("KernelAddressSymbolTests")
@@ -511,10 +511,85 @@ struct KernelAddressSymbolTests {
         let kernel = try #require(children.first)
         let driver = try #require(children.last)
 
+        // Child and outer MH_FILESET rebase/bind queries must all stay on single-page paths
+        // without materializing `fixupPointersByOffset`.
+        #expect(temporary.fileset.resolveRebase(fileOffset: Int(Self.kernelRebaseSlotOffset)) == Self.kernelRebaseTargetOffset)
+        #expect(temporary.fileset.cached.resolveRebase(at: Self.kernelRebaseSlotOffset) == Self.kernelRebaseTargetOffset)
+        #expect(temporary.fileset.cached.resolveOptionalRebase(at: Self.kernelRebaseSlotOffset) == Self.kernelRebaseTargetOffset)
+        #expect(temporary.fileset.resolveBind(fileOffset: Int(Self.kernelRebaseSlotOffset)) == nil)
+        #expect(temporary.fileset.resolveSelfBind(fileOffset: Int(Self.kernelRebaseSlotOffset)) == nil)
+        #expect(!temporary.fileset.isBind(fileOffset: Int(Self.kernelRebaseSlotOffset)))
+        #expect(temporary.fileset.cached.resolveBind(at: Self.kernelRebaseSlotOffset) == nil)
+
         #expect(kernel.resolveRebase(fileOffset: Int(Self.kernelRebaseSlotOffset)) == Self.kernelRebaseTargetOffset)
         #expect(driver.resolveRebase(fileOffset: Int(Self.driverRebaseSlotOffset)) == Self.driverRebaseTargetOffset)
         #expect(kernel.cached.resolveRebase(at: Self.kernelRebaseSlotOffset) == Self.kernelRebaseTargetOffset)
         #expect(driver.cached.resolveOptionalRebase(at: Self.driverRebaseSlotOffset) == Self.driverRebaseTargetOffset)
         #expect(kernel.resolveRebase(fileOffset: Int(Self.kernelRebaseSlotOffset + 8)) == nil)
+
+        // Verify the outer fileset never expanded its full fixup map.
+        #expect(temporary.fileset.cached.storage.fixupPointersByOffset == nil)
+
+        // Bit-47 PAC zeroing inside a high-half address with top 16 bits == 0xFFFF is restored.
+        #expect(kernel.stripPointerTags(of: 0xFFFF_7E00_0701_0010) == Self.kernelVtableAddress)
+    }
+
+    @Test func filesetExportTrieOffsetsConvertThroughChildSegmentMapping() throws {
+        // Build a synthetic fileset where `com.apple.kernel` carries LC_DYLD_EXPORTS_TRIE
+        // exporting `_kernel_exported_func` at offset 0x100 from __TEXT (vmaddr kernelTextAddress + 0x100 -> fileOffset kernelTextFileOffset + 0x100).
+        let outerUUID = UUID()
+        var bytes = Array(Self.makeSyntheticFileset(outerUUID: outerUUID, kernelUUID: UUID(), driverUUID: UUID()))
+
+        func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    bytes[offset + index] = byte
+                }
+            }
+        }
+        func writeString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                bytes[offset + index] = byte
+            }
+        }
+
+        // Minimal export trie at linkEditFileOffset + 0x300:
+        // Root node (offset 0): terminalSize=0, childCount=1, edge "_kernel_exported_func\0", childNodeOffset=26 (ULEB)
+        // Child node (offset 26): terminalSize=3, flags=0, symbolOffset=0x100 (ULEB: 0x80, 0x02), childCount=0
+        let trieOffset = Int(Self.linkEditFileOffset) + 0x300
+        let symbolName = "_kernel_exported_func"
+        var trieBytes: [UInt8] = [0, 1]
+        trieBytes.append(contentsOf: symbolName.utf8)
+        trieBytes.append(0)
+        let childNodeOffset = trieBytes.count + 1
+        trieBytes.append(UInt8(childNodeOffset))
+        // Child node: terminalSize = 3 bytes (flags 0x00 + ULEB128 0x100 = [0x80, 0x02]), childCount = 0
+        trieBytes.append(contentsOf: [3, 0, 0x80, 0x02, 0])
+        for (index, byte) in trieBytes.enumerated() {
+            bytes[trieOffset + index] = byte
+        }
+
+        // Append LC_DYLD_EXPORTS_TRIE (0x80000033, 16 bytes) to com.apple.kernel's load commands.
+        let kernelHeaderOffset = Int(Self.kernelTextFileOffset)
+        let existingCommandCount = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: kernelHeaderOffset + 16, as: UInt32.self) }
+        let existingSizeOfCommands = bytes.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: kernelHeaderOffset + 20, as: UInt32.self) }
+        let appendOffset = kernelHeaderOffset + 32 + Int(existingSizeOfCommands)
+        write(UInt32(0x8000_0033), at: appendOffset)
+        write(UInt32(16), at: appendOffset + 4)
+        write(UInt32(trieOffset), at: appendOffset + 8)
+        write(UInt32(trieBytes.count), at: appendOffset + 12)
+        write(existingCommandCount + 1, at: kernelHeaderOffset + 16)
+        write(existingSizeOfCommands + 16, at: kernelHeaderOffset + 20)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FilesetExportTrie-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let fileset = try MachOFile(url: url)
+        let kernel = try #require(try fileset.filesetMachOFiles().first)
+        let store = SymbolIndexStore(languageRegistry: SymbolLanguageRegistry())
+        #expect(store.offset(ofSymbolNamed: symbolName, in: kernel) == Int(Self.kernelTextFileOffset + 0x100))
+        #expect(store.isExported(name: symbolName, in: kernel) == true)
     }
 }

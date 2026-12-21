@@ -250,7 +250,7 @@
         let sizeField = Int((word >> 10) & 0x3F)
         let combined = (bitN << 6) | (~sizeField & 0x3F)
         guard combined >= 2 else { return nil }
-        let length = 63 - combined.leadingZeroBitCount
+        let length = (Int.bitWidth - 1) - combined.leadingZeroBitCount
         let levels = (1 << length) - 1
         let onesMinusOne = sizeField & levels
         guard onesMinusOne != levels else { return nil }

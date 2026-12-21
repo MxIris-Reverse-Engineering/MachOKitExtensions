@@ -548,4 +548,59 @@ struct CPlusPlusClassProviderTests {
         #expect(!slots.holdsSmallInteger(atOffset: Self.driverVtableAddressPointOffset))
         #expect(slots.holdsSmallInteger(atOffset: Self.driverVtableAddressPointOffset - 8))
     }
+
+    @Test func siblingFilesetImagesShareSingleLocatorInstance() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SharedLocatorFilesetTests-\(UUID().uuidString)")
+        try Self.makeSyntheticKernelFileset().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let fileset = try MachOFile(url: url)
+        let children = try fileset.filesetMachOFiles()
+        let kernel = try #require(children.first)
+        let driver = try #require(children.last)
+
+        let cache = LocatorCache()
+        let kernelLocator = cache.locator(for: .file(kernel), dependencySearchPaths: [])
+        let driverLocator = cache.locator(for: .file(driver), dependencySearchPaths: nil)
+        let outerLocator = cache.locator(for: .file(fileset), dependencySearchPaths: nil)
+        #expect(kernelLocator === driverLocator)
+        #expect(kernelLocator === outerLocator)
+    }
+
+    @Test func runtimeTypeInformationTakesPrecedenceAndEnrichesFromSupplementalProvider() throws {
+        // Test against a real compiled RTTI library (CPlusPlusSymbolsFixture via this process)
+        // to verify RTTI metadataKind stays .runtimeTypeInformation while instanceSize enriches.
+        guard let image = MachOImage(name: "libc++abi") else { return }
+
+        struct EnrichingProvider: CPlusPlusClassProviding {
+            let identifier = "com.test.rtti-enrichment"
+            func supplementalClasses(
+                in machO: any MachORepresentableWithCache,
+                symbolStore: CPlusPlusSymbolIndexStore
+            ) -> [CPlusPlusSupplementalClass] {
+                [
+                    CPlusPlusSupplementalClass(
+                        qualifiedName: "std::exception",
+                        scopePath: ["std", "exception"],
+                        baseName: "exception",
+                        mangledTypeName: "St9exception",
+                        primaryOffset: 0xDEAD,
+                        metadataKind: .virtualTableSymbol,
+                        instanceSize: 16,
+                        virtualTables: []
+                    ),
+                ]
+            }
+        }
+
+        let registry = CPlusPlusClassProviderRegistry()
+        registry.register(EnrichingProvider())
+        let store = CPlusPlusClassIndexStore(symbolStore: .shared, providerRegistry: registry)
+        let stdException = try #require(store.class(named: "std::exception", in: image))
+        #expect(stdException.metadataKind == .runtimeTypeInformation)
+        #expect(stdException.typeInfoOffset != 0xDEAD)
+        #expect(stdException.instanceSize == 16)
+        #expect(stdException.hasVirtualTable)
+    }
 }
