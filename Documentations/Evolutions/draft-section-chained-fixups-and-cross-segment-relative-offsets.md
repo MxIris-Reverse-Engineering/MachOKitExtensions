@@ -310,3 +310,4 @@ C1. **[已完成] 检查点：真实固件双样本零报错端到端验证** �
 | 2026-12-21 | 步骤 2 细节与同类同步 | 对照 Apple OSS xnu 确认 macOS `ARM_LARGE_MEMORY` 段起于 `0xFFFF_FE00...`（`leadingOneBitCount == 23`）但 `T1SZ_BOOT == 17`，因此 `leadingOneBitCount == 23` 保留 17-bit 掩码、下限夹取至 16 位以守住 `(minAddr \| mask) == minAddr`；步骤 2 顺带查出 `MachOKitExtensions` 的 `MachORepresentableWithCache+.swift` 存在同名遮蔽副本，纳入步骤 3 同批对齐。 |
 | 2026-12-21 | 步骤 3 细节 | `MachOFile.advanceFileOffset(_:byVirtualDelta:)` 定为 `package` 访问级别供 `MachOReading` 调用而不扩大公开 API 面；`SegmentFileMapping` 存 `virtualMemorySize` 与 `min(fileSize, virtualMemorySize)` 守卫段尾溢出与畸形段，并同步更新 `Documentations/Internal/ReadingContextAbstraction.md`。 |
 | 2026-12-21 | 审查加固 | 审查后收紧 `MachOFile`/`MachOImage` 节回退下界至 `headerSize + header.layout.sizeofcmds` 并为 `MachOImage` 补 `textSegment.unsignedFileOffset == 0` 守卫，同步更新 `MachOKit` DocC 与提案正文/网页版。 |
+| 2026-12-21 | 实现完成 | 实现与三轮独立审查全部通过，待用户看过后收尾（双仓分支叠在 `feature/kernelcache-and-non-rtti-cplusplus-classes` 上，暂保留在远端功能分支）。 |

@@ -348,7 +348,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details open>
-    <summary>9 条，最近一条：2026-12-21 审查加固</summary>
+    <summary>10 条，最近一条：2026-12-21 实现完成</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -363,6 +363,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-21</td><td>步骤 2 细节与同类同步</td><td>对照 Apple OSS xnu 确认 macOS <code>0xFFFF_FE00...</code>（<code>leadingOneBitCount == 23</code>）仍保留 17-bit 掩码、下限夹取至 16 位；同步修复 <code>MachOKitExtensions/MachORepresentableWithCache+.swift</code> 同名遮蔽副本。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>步骤 3 细节</td><td><code>MachOFile.advanceFileOffset(_:byVirtualDelta:)</code> 设为 <code>package</code> 访问级别，<code>SegmentFileMapping</code> 存 <code>virtualMemorySize</code> 防溢出，并同步更新 <code>ReadingContextAbstraction.md</code>。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>审查加固</td><td>审查后收紧节回退下界至 <code>headerSize + header.layout.sizeofcmds</code> 并补 <code>MachOImage</code> 非零 <code>__TEXT.fileoff</code> 守卫，同步更新 <code>MachOKit</code> DocC 与提案正文/网页版。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>实现完成</td><td>实现与三轮独立审查全部通过，待用户看过后收尾（双仓分支叠在 <code>feature/kernelcache-and-non-rtti-cplusplus-classes</code> 上，暂保留在远端功能分支）。</td></tr>
         </tbody>
       </table>
       </div>
