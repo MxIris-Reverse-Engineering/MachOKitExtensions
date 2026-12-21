@@ -559,19 +559,19 @@ C2. **检查点：`MachOKitExtensions` 全部非冻结测试套件绿灯** —�
 
 C3. **检查点：三仓端到端实机普查验收** —— 依赖：步骤 6、7、8
    - 验收：记录本机 macOS 27 kernelcache（IMG4/LZFSE `MH_FILESET`）与独立 `/System/Library/Kernels/kernel.release.t6000` 的全量恢复类数、虚表数、跨 kext 补名数、耗时与峰值内存，并写入本提案「实测结果」。
-   - 证据：Ultra 全量实机普查通过（退出码 0，15/15 测试绿灯）：macOS 27 Preboot kernelcache（355 镜像）恢复 3,826 个 IOKit 类（99.74%）、3,800 个主虚表、3,824 个元类虚表、843 个非 OSObject 虚表、4,170 个 `.pureVirtual` 纯虚槽位，全仓扫描 16.195s（Debug `-Onone`）、运行态峰值 RSS 283 MB；独立 `kernel.release.t6000` 恢复 155/155 IOKit 类及主虚表（1.410s）。
+   - 证据：Ultra 全量实机普查通过（退出码 0，18/18 测试绿灯）：macOS 27 Preboot kernelcache（355 镜像）恢复 3,826 个 IOKit 类（99.74%）、3,800 个主虚表、3,824 个元类虚表、843 个非 OSObject 虚表、4,170 个 `.pureVirtual` 纯虚槽位，运行态峰值 RSS 276 MB；独立 `kernel.release.t6000` 恢复 155/155 IOKit 类及主虚表（1.47s），同时验证零填充 BSS 符号（`__ZN7OSArray10gMetaClassE`）与 BSS 尾部之后段（`__HIBDATA`）的 chained fixups 文件偏移解析。
 
 ## 实测结果
 
-以下数据在 `JH's Mac Studio Ultra`（M3 Ultra，macOS 27.2）上以 Debug 配置跑完 `MachOKernelCacheTests`（15/15 绿灯）实测采集（`MachOKit` `afa963a` + `MachOKitExtensions` `0e156e7` + `MachOKernelCache` `0a8fbd3`）：
+以下数据在 `JH's Mac Studio Ultra`（M3 Ultra，macOS 27.2）上以 Debug 配置跑完 `MachOKernelCacheTests`（18/18 绿灯，三仓全部回归套件通过）实测采集：
 
 | 样本 | 镜像数 | IOKit 类（vs `gMetaClass` 符号） | 主虚表 | 元类虚表 | 非 `OSObject` 虚表 | 纯虚槽位 | 耗时（Debug） | 峰值 RSS |
 |------|-------:|--------------------------------:|-------:|---------:|-------------------:|---------:|--------------:|---------:|
-| macOS 27 Preboot `kernelcache`（IMG4/LZFSE `MH_FILESET`） | 355 | **3,826** / 3,836（**99.74%**） | **3,800**（99.32%） | **3,824**（99.95%） | **843** | **4,170** | 开包复用 0.002s（首次 0.147s）；全量 16.195s | **283 MB**（297,156,608 B） |
-| `/System/Library/Kernels/kernel.release.t6000`（独立 arm64e `MH_EXECUTE`） | 1 | **155** | **155**（100%） | — | **1** | — | 1.410s | 同进程内测 |
+| macOS 27 Preboot `kernelcache`（IMG4/LZFSE `MH_FILESET`） | 355 | **3,826** / 3,836（**99.74%**） | **3,800**（99.32%） | **3,824**（99.95%） | **843** | **4,170** | 开包复用 0.002s（首次 0.147s）；全量 19.42s | **276 MB**（289,456,128 B） |
+| `/System/Library/Kernels/kernel.release.t6000`（独立 arm64e `MH_EXECUTE`） | 1 | **155** | **155**（100%） | — | **1** | — | 1.47s | 同进程内测 |
 
 - **跨 kext 虚函数命名实测（`com.apple.iokit.IOSurface` → `com.apple.kernel`）**：`IOSurfaceRoot` 识别父类 `IOService`（位于 `com.apple.kernel`），主虚表共 **272** 槽，经 `CPlusPlusClassIndexStore.shared` 自动补全 **262** 个跨镜像继承槽与 **10** 个覆写槽；`IOSurfaceRoot::MetaClass` 独立保留、跨镜像链接父类 `OSMetaClass`（位于 `com.apple.kernel` 的 `__ZTV11OSMetaClass`）并正确解析继承/覆写的 `OSMetaClass` 虚函数。
-- **自动注册与零全量 fixup 展开**：链接 `MachOKernelCache` 后 `__attribute__((constructor))` 自动将提供者注册进 `CPlusPlusClassProviderRegistry.shared`；外层与子镜像全部走按页区间 chained fixups 且同 fileset 355 个子镜像共享单个 `FilesetImageLocator`，整个测试进程（含同时加载两份大型内核）峰值 RSS 仅 **283 MB**。
+- **自动注册与零全量 fixup 展开**：链接 `MachOKernelCache` 后 `__attribute__((constructor))` 自动将提供者注册进 `CPlusPlusClassProviderRegistry.shared`；外层与子镜像全部走按页区间 chained fixups 且同 fileset 355 个子镜像共享单个 `FilesetImageLocator`，整个测试进程（含同时加载两份大型内核）峰值 RSS 仅 **276 MB**。
 
 ## 后续项
 
