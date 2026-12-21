@@ -63,7 +63,10 @@ public struct MachOContext<MachO: MachORepresentableWithCache & Readable>: Readi
     }
 
     public func advanceAddress(_ offset: Int, by delta: Int) -> Int {
-        offset + delta
+        if let machOFile = machO.asMachOFile {
+            return machOFile.advanceFileOffset(offset, byVirtualDelta: delta)
+        }
+        return offset + delta
     }
 
     public func advanceAddress<Element>(_ address: Int, of type: Element.Type) -> Int {

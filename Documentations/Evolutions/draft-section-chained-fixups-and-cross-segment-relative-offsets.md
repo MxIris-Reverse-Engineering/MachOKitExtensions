@@ -1,6 +1,6 @@
 # Draft - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析（跨仓：MachOKit、MachOKitExtensions）
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-12-21
 - **最后更新**: 2026-12-21
@@ -71,6 +71,7 @@
 | `MachOKit/Sources/MachOKit/Protocol/MachORepresentable.swift` · `highHalfCanonicalMask` | 修改 | 按高半区最小段地址动态推导规范前导 1 掩码，覆盖 22-bit 等任意 `T1SZ` | 修复 `0xFFFF_FC00_0000_0000` 等高半区镜像的 PAC 位还原不完整 | 2 |
 | `MachOKit/Tests/MachOKitTests/SectionChainedFixupsTests.swift` | 新增 | 合成 Mach-O 单元测试：节内 `(__TEXT, __chain_fixups)`、`ARM64E_USERLAND24` 解码、无 `LC_DYLD_CHAINED_FIXUPS` 边界、22-bit 高半区掩码 | 按 MachOKit 验证策略用合成夹具锁定行为，不依赖本机系统路径 | 1–2 |
 | `MachOKitExtensions/Sources/Core/MachOKitExtensions/Cached/MachOCacheStorage.swift`（或相邻缓存文件）· `SegmentFileMapping` | 修改 | 为 `MachOFile` 缓存紧凑的段 `(vmRange, fileRange)` 映射表与 `advanceFileOffset(_:by:)` 辅助 | 避免每次相对指针解析重扫 load commands | 3 |
+| `MachOKitExtensions/Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift` · `highHalfCanonicalMask` | 修改 | 与 `MachOKit` 对齐 `highHalfCanonicalMask` 推导规则（22-bit / 17-bit / 25-bit / 16...24-bit），避免在 `MachORepresentableWithCache` 上遮蔽 `MachOKit` 的 22-bit 掩码 | 防止上层经 `MachORepresentableWithCache` 调用 `stripPointerTags(of:)` 时回退为 17-bit | 3 |
 | `MachOKitExtensions/Sources/Reading/MachOReading/ReadingContext/MachOContext.swift` · `MachOContext.advanceAddress(_:by:)` | 修改 | 文件模式非缓存镜像跨段相对偏移先经虚拟地址空间再映回目标段文件偏移 | 消除跨 `__DATA` BSS 空洞进入后续段时的相对指针错位 | 3 |
 | `MachOKitExtensions/Tests/MachOReadingTests/CrossSegmentRelativePointerTests.swift` | 新增 | 合成含 `__TEXT` / `__DATA`(带 BSS 空洞) / `__PDATA` 三段 Mach-O 测试相对直接与间接指针解析，及 dyld cache 路径不受影响测试 | 锁定跨 BSS 空洞语义与同段快路径回归 | 3 |
 
@@ -267,22 +268,22 @@ public func advanceAddress(_ offset: Int, by delta: Int) -> Int {
 
 ## 落地步骤
 
-1. **`MachOKit` 支持 `(__TEXT, __chain_fixups)` 节回退** —— 改动地图第 1、2、4 行
+1. **[已完成] `MachOKit` 支持 `(__TEXT, __chain_fixups)` 节回退** —— 改动地图第 1、2、4 行
    - 依赖：前置分支 `feature/kernelcache-and-non-rtti-cplusplus-classes` 合入 `MachOKit` `next`
    - 行为：`MachOFile.dyldChainedFixups` 与 `MachOImage.dyldChainedFixups` 在无 `LC_DYLD_CHAINED_FIXUPS` 时返回 `(__TEXT, __chain_fixups)` 的 `DyldChainedFixups`，不越界且不干扰共享缓存或 `MH_FILESET` 镜像
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKit --filter SectionChainedFixupsTests` → 退出码 0，合成 `ARM64E_USERLAND24` 节内 fixup 解码用例全通过
-   - 证据：
+   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter SectionChainedFixupsTests` → 退出码 0，`Executed 5 tests, with 0 failures`（覆盖 `MachOFile`/`MachOImage` `ARM64E_USERLAND24`、fat slice、高半区、32-bit、优先主路径与越界/zerofill/缓存守卫）。
 
-2. **`MachOKit` 泛化 `highHalfCanonicalMask`** —— 改动地图第 3、4 行
+2. **[已完成] `MachOKit` 泛化 `highHalfCanonicalMask`** —— 改动地图第 3、4 行
    - 依赖：步骤 1
    - 行为：`stripPointerTags(of:)` 对 `0xFFFF_FC00_0000_0000`（22-bit）高半区段还原 bits 42…63，同时保持 macOS 17-bit 与 iOS 25-bit 内核行为不变
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，原有 17/25-bit 与新增 22-bit 用例全部通过
-   - 证据：
+   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，`Executed 13 tests, with 1 test skipped and 0 failures`（覆盖 22-bit、macOS `0xFFFF_FE00...` 17-bit、iOS 25-bit、16/24-bit 与多段乱序）。
 
-3. **`MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移** —— 改动地图第 5、6、7 行
+3. **`MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移并同步 `highHalfCanonicalMask`** —— 改动地图第 5、6、7、8 行
    - 依赖：步骤 2
-   - 行为：文件模式下跨 `__DATA` BSS 空洞进入后续段的相对直接/间接指针准确解析到目标文件偏移；同段指针与 dyld shared cache 镜像行为不变
-   - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKitExtensions --filter CrossSegmentRelativePointerTests` → 退出码 0，跨 BSS 空洞用例与同段快路径用例全通过
+   - 行为：文件模式下跨 `__DATA` BSS 空洞进入后续段的相对直接/间接指针准确解析到目标文件偏移；同段指针与 dyld shared cache 镜像行为不变；`MachORepresentableWithCache.stripPointerTags(of:)` 同步支持 22-bit 高半区掩码不遮蔽 `MachOKit`
+   - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKitExtensions --filter CrossSegmentRelativePointerTests` → 退出码 0，跨 BSS 空洞用例、同段快路径与 22-bit 掩码用例全通过
    - 证据：
 
 C1. **检查点：真实固件双样本零报错端到端验证** —— 依赖：步骤 1、2、3
@@ -302,3 +303,5 @@ C1. **检查点：真实固件双样本零报错端到端验证** —— 依赖�
 | 2026-12-21 | 范围决策 | 经用户确认：通用 Mach-O 规范修复直接落在开源 `MachOKit` / `MachOKitExtensions` 主线，不包含任何专有容器格式与路径；提案沿用 kernelcache 先例归档在 `MachOKitExtensions`。 |
 | 2026-12-21 | Accepted | 用户批准提案，待按依赖顺序实现。 |
 | 2026-12-21 | 开始实现 | 用户批准开工；可选工序：用了每步交给 subagent、带验收；双仓功能分支叠在各自 `feature/kernelcache-and-non-rtti-cplusplus-classes` 之上。 |
+| 2026-12-21 | 步骤 1 细节 | `MachOFile`/`MachOImage` 额外过滤 zerofill 节、`header.isInDyldCache`、`header.fileType == .fileset` 与落入 Mach-O 头部的越界节；`MachOImage` 用 `UInt(bitPattern: ptr)` 叠加无符号段内偏移以避开高半区 `vmaddrSlide` 强转 trap。 |
+| 2026-12-21 | 步骤 2 细节与同类同步 | 对照 Apple OSS xnu 确认 macOS `ARM_LARGE_MEMORY` 段起于 `0xFFFF_FE00...`（`leadingOneBitCount == 23`）但 `T1SZ_BOOT == 17`，因此 `leadingOneBitCount == 23` 保留 17-bit 掩码、下限夹取至 16 位以守住 `(minAddr \| mask) == minAddr`；步骤 2 顺带查出 `MachOKitExtensions` 的 `MachORepresentableWithCache+.swift` 存在同名遮蔽副本，纳入步骤 3 同批对齐。 |

@@ -34,7 +34,9 @@
 
 从 dyld cache 里读出的镜像（`isLoadedFromDyldCache`）先问偏移落在哪个 cache 文件里（MachOKitExtensions 模块的 `cacheAndFileOffset(fromStart:)`），独立文件不问：MachOKit 以前会把独立文件的路径当成 dyld cache 再打开一遍，读一个元素就映射一次整个文件。
 
-`FileMappingTests` 钉住：同一个 cache 文件的各个读者共用一份映射、打开后被删除的文件照样读得到、越界读取抛错。在 256 个描述符的上限内读完 400 个 Swift 镜像的那个测试要经 MachOSwiftSection 读元数据，留在那边。
+独立文件的相对指针推进（`MachOContext.advanceAddress(_:by:)`）处理跨零填充 BSS 空洞的段边界：当 `__DATA` 等段因 `vmsize > filesize` 产生 BSS 空洞，后续段（如 `__PDATA`）的 `vmaddr - fileoff` 相对 `__TEXT` 增大该空洞宽度，链接器写入的相对偏移是虚拟内存差值，直接 `offset + delta` 会错位。`MachOFile.advanceFileOffset(_:byVirtualDelta:)` 借 `MachOFile.cached.segmentFileMappings`（按文件偏移排序的紧凑段映射表，跳过 `fileSize == 0` 的 `__PAGEZERO` 与纯 zerofill 段，同时覆盖 64 位与 32 位段）走两条路：目标仍落在源段文件区间时直接返回 `offset + delta`；越出源段时经源段转虚拟地址、加有符号偏移、再映回目标段文件区间（目标落在 zerofill BSS、未映射区或溢出时安全退回 `offset &+ delta`）。dyld shared cache 镜像（`isLoadedFromDyldCache`）、fileset 子镜像（`isLoadedFromFileset`）与进程内 `MachOImage` 维持直接 `offset + delta`；`MachOContext` 经 `asMachOFile` 穿透 `MachOReaderWrapper`。
+
+`FileMappingTests` 钉住：同一个 cache 文件的各个读者共用一份映射、打开后被删除的文件照样读得到、越界读取抛错。在 256 个描述符的上限内读完 400 个 Swift 镜像的那个测试要经 MachOSwiftSection 读元数据，留在那边。`CrossSegmentRelativePointerTests` 钉住独立文件、fat slice、32 位、高半区地址与包装读取器下的跨 BSS 相对偏移换算，以及 dyld cache / fileset / `MachOImage` 的直接偏移语义与 `MachORepresentableWithCache.stripPointerTags(of:)` 的通用高半区掩码。
 
 ## 读本进程：地址掩码
 
