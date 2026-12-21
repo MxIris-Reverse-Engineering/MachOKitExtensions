@@ -116,7 +116,11 @@ extension MachOFile: MachORepresentableWithCache, @unchecked @retroactive Sendab
         }
         if let fileset {
             let filesetUUID = fileset.loadCommands.info(of: LoadCommand.uuid)?.uuid
-            return .filesetImage(path: imagePath, uuid: uuid, filesetUUID: filesetUUID)
+            // When the outer fileset has no LC_UUID (e.g. stripped or synthetic
+            // filesets), qualify `path` with the outer file's path so distinct
+            // fileset files on disk never collide in `SharedCache`.
+            let qualifiedPath = filesetUUID == nil ? "\(fileset.url.path)#\(imagePath)" : imagePath
+            return .filesetImage(path: qualifiedPath, uuid: uuid, filesetUUID: filesetUUID)
         }
         if let uuid {
             return .uuidFile(path: imagePath, uuid: uuid)

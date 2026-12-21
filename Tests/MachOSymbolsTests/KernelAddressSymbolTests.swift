@@ -396,6 +396,77 @@ struct KernelAddressSymbolTests {
         #expect(firstKernel.identifier != secondKernel.identifier)
     }
 
+    @Test func filesetImagesWithoutOuterUUIDDoNotCollideAcrossDistinctFiles() throws {
+        // Strip the LC_UUID commands by crafting two minimal filesets without LC_UUID
+        // at distinct temporary URLs and verify their identifiers differ.
+        let firstURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KernelNoUUID-A-\(UUID().uuidString)")
+        let secondURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("KernelNoUUID-B-\(UUID().uuidString)")
+        let rawBytes = Self.makeMinimalUUIDlessFileset()
+        try rawBytes.write(to: firstURL)
+        try rawBytes.write(to: secondURL)
+        defer {
+            try? FileManager.default.removeItem(at: firstURL)
+            try? FileManager.default.removeItem(at: secondURL)
+        }
+
+        let firstKernel = try #require(try MachOFile(url: firstURL).filesetMachOFiles().first)
+        let secondKernel = try #require(try MachOFile(url: secondURL).filesetMachOFiles().first)
+        #expect(firstKernel.identifier != secondKernel.identifier)
+    }
+
+    private static func makeMinimalUUIDlessFileset() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 0x8000)
+        func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    bytes[offset + index] = byte
+                }
+            }
+        }
+        func writeString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                bytes[offset + index] = byte
+            }
+        }
+        func writeSegment64(named name: String, at offset: Int, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, fileOffset: UInt64, fileSize: UInt64) {
+            write(UInt32(0x19), at: offset)
+            write(UInt32(72), at: offset + 4)
+            writeString(name, at: offset + 8)
+            write(virtualMemoryAddress, at: offset + 24)
+            write(virtualMemorySize, at: offset + 32)
+            write(fileOffset, at: offset + 40)
+            write(fileSize, at: offset + 48)
+            write(Int32(5), at: offset + 56)
+            write(Int32(5), at: offset + 60)
+        }
+        writeSegment64(named: "__TEXT", at: 32, virtualMemoryAddress: outerTextAddress, virtualMemorySize: 0x8000, fileOffset: 0, fileSize: 0x8000)
+        let entrySize = (32 + kernelBundleIdentifier.utf8.count + 1 + 7) & ~7
+        write(UInt32(0x8000_0035), at: 104)
+        write(UInt32(entrySize), at: 108)
+        write(kernelTextAddress, at: 112)
+        write(kernelTextFileOffset, at: 120)
+        write(UInt32(32), at: 128)
+        writeString(kernelBundleIdentifier, at: 136)
+        write(UInt32(0xFEED_FACF), at: 0)
+        write(UInt32(0x0100_000C), at: 4)
+        write(UInt32(0xC000_0002), at: 8)
+        write(UInt32(0xC), at: 12)
+        write(UInt32(2), at: 16)
+        write(UInt32(72 + entrySize), at: 20)
+
+        let childOffset = Int(kernelTextFileOffset)
+        writeSegment64(named: "__TEXT", at: childOffset + 32, virtualMemoryAddress: kernelTextAddress, virtualMemorySize: 0x4000, fileOffset: kernelTextFileOffset, fileSize: 0x4000)
+        write(UInt32(0xFEED_FACF), at: childOffset)
+        write(UInt32(0x0100_000C), at: childOffset + 4)
+        write(UInt32(0xC000_0002), at: childOffset + 8)
+        write(UInt32(0x2), at: childOffset + 12)
+        write(UInt32(1), at: childOffset + 16)
+        write(UInt32(72), at: childOffset + 20)
+        return Data(bytes)
+    }
+
     @Test func highHalfAddressesAndSymbolsRoundTripThroughSegmentsAndBSS() throws {
         let temporary = try writeTemporaryFileset()
         defer { try? FileManager.default.removeItem(at: temporary.url) }
