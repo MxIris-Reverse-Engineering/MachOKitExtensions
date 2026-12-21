@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</title>
+<style id="proposal-page-style">
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
+   previews run sandboxed and read only the previewed file, so each page carries a copy in
+   <style id="proposal-page-style">, written by sync_proposal_styles.py (evolution skill).
+   Edit ProposalPage.css, then run the script; never edit the copy inside a page.
+   Page-specific rules go in a separate <style> block in the page, never here. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Hierarchy trees: nested ul/li drawn with connector lines; never a text tree in a pre */
+.tree { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 10px 14px; margin: 12px 0;
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+.tree ul { list-style: none; margin: 0; padding: 0; }
+.tree li { position: relative; margin: 0; padding: 3px 0; }
+.tree li li { padding-left: 24px; }
+.tree li li::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 1px solid var(--kept); }
+.tree li li:last-child::before { bottom: auto; height: 15px; }
+.tree li li::after { content: ""; position: absolute; left: 8px; top: 15px; width: 12px; border-top: 1px solid var(--kept); }
+.tree .node { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 6px; border: 1.2px solid var(--kept); background: var(--kept-fill); }
+.tree .node-added { border: 1.5px solid var(--added); background: var(--added-fill); }
+.tree .node-changed { border: 1.5px solid var(--changed); background: var(--changed-fill); }
+.tree .node-removed { border: 1.5px dashed var(--removed); background: var(--removed-fill); text-decoration: line-through; }
+.tree .node-moved { border: 1.5px solid var(--moved); background: var(--moved-fill); }
+.tree .type { color: var(--secondary); }
+.tree .note { margin-left: 10px; font-size: 11.5px; color: var(--secondary); overflow-wrap: anywhere; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-21</dd></div>
+    <div><dt>项目类型</dt><dd>库（跨 MachOKit / MachOKitExtensions）</dd></div>
+    <div><dt>原文</dt><dd><code>draft-section-chained-fixups-and-cross-segment-relative-offsets.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">调研与小实验</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p>补齐三处标准 Mach-O 离线解析缺口：<code>MachOKit</code> 支持从 <code>(__TEXT, __chain_fixups)</code> 节读取标准 <code>dyld_chained_fixups_header</code> 载荷，并泛化高半区内核规范掩码覆盖 22-bit（<code>0xfffffc0000000000</code>）等布局；<code>MachOKitExtensions</code> 修正 <code>MachOContext.advanceAddress(_:by:)</code> 在文件模式下跨越 zerofill BSS 空洞进入后续段时的偏移错位。全部属于开源通用 Mach-O 修复，不含专有容器逻辑。</p>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-changed"></i>修改</li>
+    <li><i class="swatch swatch-kept"></i>不变</li>
+  </ul>
+  <div class="figure">
+  <svg viewBox="0 0 1000 310" role="img" aria-label="Cross-repository MachOKit and MachOKitExtensions fix architecture">
+    <rect class="group" x="10" y="10" width="980" height="72" rx="10"/>
+    <text class="group-label" x="22" y="30">MachOSwiftSection / SymbolicDemangler</text>
+    <rect class="box-kept" x="25" y="38" width="950" height="34" rx="6"/><text x="38" y="60">RelativeIndirectSymbolOrElementPointer.resolve(at:in:) — unchanged caller</text>
+
+    <rect class="group" x="10" y="96" width="475" height="204" rx="10"/>
+    <text class="group-label" x="22" y="116">MachOKitExtensions / MachOReading</text>
+    <rect class="box-changed" x="25" y="128" width="445" height="46" rx="6"/><text x="38" y="148">MachOContext.advanceAddress(_:by:)</text><text class="caption" x="38" y="165">same-segment fast path; cross-segment VM-space mapping</text>
+    <rect class="box-added" x="25" y="184" width="445" height="46" rx="6"/><text x="38" y="204">MachOFile.advanceFileOffset(_:byVirtualDelta:)</text><text class="caption" x="38" y="221">cached SegmentFileMapping table, handles BSS gaps</text>
+    <rect class="box-kept" x="25" y="240" width="445" height="46" rx="6"/><text x="38" y="260">SymbolOrElementPointer.resolve(at:in:)</text><text class="caption" x="38" y="277">delegates slot decoding to resolveRebase(fileOffset:)</text>
+
+    <rect class="group" x="515" y="96" width="475" height="204" rx="10"/>
+    <text class="group-label" x="527" y="116">MachOKit</text>
+    <rect class="box-changed" x="530" y="128" width="445" height="46" rx="6"/><text x="543" y="148">MachOFile / MachOImage .dyldChainedFixups</text><text class="caption" x="543" y="165">primary: LC_DYLD_CHAINED_FIXUPS in __LINKEDIT</text>
+    <rect class="box-added" x="530" y="184" width="445" height="46" rx="6"/><text x="543" y="204">_sectionChainedFixups() fallback</text><text class="caption" x="543" y="221">slices (__TEXT, __chain_fixups) on non-cache images</text>
+    <rect class="box-changed" x="530" y="240" width="445" height="46" rx="6"/><text x="543" y="260">MachORepresentable.highHalfCanonicalMask</text><text class="caption" x="543" y="277">derives leading-ones mask from min high-half segment (17..25 bits)</text>
+
+    <path class="arrow" d="M 248 72 L 248 128"/>
+    <path class="arrow" d="M 248 174 L 248 184"/>
+    <path class="arrow" d="M 470 263 L 530 151"/>
+    <path class="arrow" d="M 752 174 L 752 184"/>
+  </svg>
+  </div>
+  <p class="figure-caption">调用链与两仓库修改点：上层 <code>MachOSwiftSection</code> 零改动，修复收口于 <code>MachOContext</code> 与 <code>MachOKit</code>。</p>
+
+  <div class="figure">
+  <svg viewBox="0 0 1000 185" role="img" aria-label="Cross-BSS-gap relative offset translation">
+    <rect class="group" x="10" y="10" width="980" height="165" rx="10"/>
+    <text class="group-label" x="22" y="30">Virtual-to-File Translation Across __DATA BSS Gap</text>
+    <rect class="box-kept" x="25" y="45" width="270" height="52" rx="6"/><text x="38" y="65">__TEXT (source)</text><text class="caption" x="38" y="84">vm 0x07FFC000 · file 0x0000000</text>
+    <rect class="box-kept" x="320" y="45" width="320" height="52" rx="6"/><text x="333" y="65">__DATA (vmsize &gt; filesize)</text><text class="caption" x="333" y="84">zerofill BSS gap = +0x28000 bytes</text>
+    <rect class="box-added" x="665" y="45" width="310" height="52" rx="6"/><text x="678" y="65">__PDATA (target fixup slot)</text><text class="caption" x="678" y="84">vm 0x09258000 · file 0x1234000</text>
+    <rect class="box-changed" x="25" y="114" width="950" height="44" rx="6"/><text x="38" y="133">old: fileOffset + delta = 0x125C698 (overshoots into __LINKEDIT)</text><text class="caption" x="38" y="149">new: sourceVM + delta -&gt; targetVM in __PDATA -&gt; fileOffset 0x1238698 (exact fixup slot)</text>
+    <path class="arrow" d="M 160 97 L 160 114"/>
+    <path class="arrow" d="M 820 114 L 820 97"/>
+  </svg>
+  </div>
+  <p class="figure-caption">跨 BSS 空洞换算示意：经虚拟地址区间映射避免被 <code>__DATA</code> zerofill 差值推偏。</p>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>MachOKit/Sources/MachOKit/MachOFile.swift</code> · <code>dyldChainedFixups</code></td><td><span class="tag tag-changed">修改</span></td><td>缺失 <code>LC_DYLD_CHAINED_FIXUPS</code> 时回退切片 <code>(__TEXT, __chain_fixups)</code></td><td>暴露节内标准 chained fixups 载荷</td><td class="numeric">1</td></tr>
+      <tr><td><code>MachOKit/Sources/MachOKit/MachOImage.swift</code> · <code>dyldChainedFixups</code></td><td><span class="tag tag-changed">修改</span></td><td>内存路径同步补 <code>(__TEXT, __chain_fixups)</code> 回退</td><td>保持文件与内存模型语义一致</td><td class="numeric">1</td></tr>
+      <tr><td><code>MachOKit/Sources/MachOKit/Protocol/MachORepresentable.swift</code> · <code>highHalfCanonicalMask</code></td><td><span class="tag tag-changed">修改</span></td><td>按高半区最小段地址动态推导前导 1 掩码</td><td>兼容 22-bit 等任意高半区 <code>T1SZ</code> 布局</td><td class="numeric">2</td></tr>
+      <tr><td><code>MachOKit/Tests/MachOKitTests/SectionChainedFixupsTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>合成 Mach-O 节内 fixup 与 22-bit 高半区掩码单测</td><td>不依赖本机系统文件锁定核心行为</td><td class="numeric">1–2</td></tr>
+      <tr><td><code>MachOKitExtensions/.../Cached/SegmentFileMapping.swift</code></td><td><span class="tag tag-added">新增</span></td><td>缓存段 <code>(vmRange, fileRange)</code> 表与 <code>advanceFileOffset</code></td><td>同段 O(1) 快路径，跨段经虚拟地址换算</td><td class="numeric">3</td></tr>
+      <tr><td><code>MachOKitExtensions/.../MachOContext.swift</code> · <code>advanceAddress(_:by:)</code></td><td><span class="tag tag-changed">修改</span></td><td>离线非缓存 <code>MachOFile</code> 委派给 <code>advanceFileOffset</code></td><td>消除跨 BSS 空洞相对指针偏移错位</td><td class="numeric">3</td></tr>
+      <tr><td><code>MachOKitExtensions/Tests/MachOReadingTests/CrossSegmentRelativePointerTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>三段含 BSS 空洞合成夹具及 shared cache 回归单测</td><td>锁定跨段相对直接与间接指针解析</td><td class="numeric">3</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+  <details open>
+    <summary>MachOKit：节内 chained fixups 回退与高半区掩码</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">extension</span> <span class="token-type">MachOFile</span> {
+    <span class="token-keyword">public var</span> dyldChainedFixups: <span class="token-type">DyldChainedFixups</span>? {
+        <span class="token-keyword">if let</span> info = loadCommands.dyldChainedFixups {
+            <span class="token-keyword">guard let</span> fileSlice = _fileSliceForLinkEditData(
+                offset: numericCast(info.dataoff),
+                length: numericCast(info.datasize)
+            ) <span class="token-keyword">else</span> { <span class="token-keyword">return nil</span> }
+            <span class="token-keyword">return</span> .init(fileSlice: fileSlice, isSwapped: isSwapped)
+        }
+        <span class="token-keyword">return</span> _sectionChainedFixups()
+    }
+}</code></pre>
+<pre><code><span class="token-comment">// MachORepresentable.swift</span>
+<span class="token-keyword">let</span> leadingOnes = (~minimumHighAddress).leadingZeroBitCount
+<span class="token-keyword">let</span> clampedLeadingOnes = min(max(leadingOnes, 17), 25)
+<span class="token-keyword">return</span> ~<span class="token-type">UInt64</span>(0) &lt;&lt; (64 - clampedLeadingOnes)</code></pre>
+    </div>
+  </details>
+  <details>
+    <summary>MachOKitExtensions：MachOContext 跨段虚拟地址换算</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">public func</span> advanceAddress(_ offset: <span class="token-type">Int</span>, by delta: <span class="token-type">Int</span>) -&gt; <span class="token-type">Int</span> {
+    <span class="token-keyword">if let</span> machOFile = machO.asMachOFile {
+        <span class="token-keyword">return</span> machOFile.advanceFileOffset(offset, byVirtualDelta: delta)
+    }
+    <span class="token-keyword">return</span> offset + delta
+}</code></pre>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>调研与小实验</h2>
+  <details open>
+    <summary>两项只读小实验的实测证据</summary>
+    <div class="details-body">
+      <ul>
+        <li><strong>小实验 1（节内 chained fixups）</strong>：将真实固件样本 A / B 的 <code>(__TEXT, __chain_fixups)</code> 注入为标准 <code>LC_DYLD_CHAINED_FIXUPS</code> 后重跑 <code>swift-section dump</code>：样本 A 报错 <strong>1,046 → 0</strong>（6,196 → 16,377 行）；样本 B 报错 <strong>4,005 → 45</strong>（25,337 → 55,745 行，消除 98.9%）。</li>
+        <li><strong>小实验 2（残余 45 处定位）</strong>：逐字节追踪样本 B 残余报错的 <code>0x02</code> indirect symbolic reference，证实全部指向 <code>__DATA</code> BSS 空洞（<code>0x28000</code>）后方的 <code>__PDATA</code>；同时证实 <code>SymbolOrElementPointer</code> 对 <code>resolveRebase(fileOffset:)</code> 的消费已正确。</li>
+      </ul>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <ul>
+    <li><strong>源码兼容性</strong>：纯新增与内部解析修正，无任何破坏性 API 改动。</li>
+    <li><strong>下游影响</strong>：直接惠及 <code>MachOSwiftSection</code>、<code>MachOObjCSection</code>、<code>swift-section</code>、<code>swift-disassembler</code> 与 <code>RuntimeViewer</code>；以 <code>MachOKit</code> 的 kernelcache 分支合入 <code>next</code> 为前置基线。</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2>落地步骤（带验收）</h2>
+  <ol>
+    <li><strong><code>MachOKit</code> 支持 <code>(__TEXT, __chain_fixups)</code> 节回退</strong>（依赖：kernelcache 分支合入 <code>next</code>）—— 验收：<code>SectionChainedFixupsTests</code> 退出码 0，覆盖 <code>ARM64E_USERLAND24</code> 节内解码与边界校验。</li>
+    <li><strong><code>MachOKit</code> 泛化 <code>highHalfCanonicalMask</code></strong>（依赖：步骤 1）—— 验收：<code>FilesetMachOTests</code> 与 22-bit 掩码单测全部通过。</li>
+    <li><strong><code>MachOKitExtensions</code> 修正 <code>MachOContext.advanceAddress</code></strong>（依赖：步骤 2）—— 验收：<code>CrossSegmentRelativePointerTests</code> 全通过，含跨 BSS 空洞与 dyld cache 回归。</li>
+    <li><strong>检查点 C1：双真实固件样本零报错端到端验证</strong>（依赖：步骤 1–3）—— 验收：本地依赖运行 <code>MachOSwiftSection</code> 全类型 dump，双样本 <code>DemanglingError</code> 与 <code>FileIOError</code> 均归零。</li>
+  </ol>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details open>
+    <summary>4 条，最近一条：2026-12-21 Accepted</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-12-21</td><td>Created as Draft</td><td>起草跨仓通用 Mach-O 修复提案；可选工序启用了带验收、独立方案对比、做小实验。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>独立方案对比</td><td>差异 6 处（问用户 3 处、查证吸收 3 处、转小实验 0 处）；吸收 22-bit 高半区掩码，实测证伪 <code>SymbolOrElementPointer</code> 与 <code>MH_PRELOAD</code> 符号表假设。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>范围决策</td><td>通用 Mach-O 规范修复进开源 <code>MachOKit</code> / <code>MachOKitExtensions</code> 主线，不含专有格式；提案沿用 kernelcache 先例放本仓库。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>Accepted</td><td>用户批准提案，待按依赖顺序实现。</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
