@@ -200,11 +200,102 @@
         return (Int(word & 0x1F), UInt16(truncatingIfNeeded: word >> 5), Int((word >> 21) & 0x3) * 16, opcode == 0xF280_0000)
     }
 
+    /// `movz`, `movk`, and `movn` on 32-bit or 64-bit registers.
+    /// `keepsOtherBits` is true for `movk`; `isInverted` is true for `movn`.
+    @inlinable
+    @_spi(Internals) public static func moveWideImmediate(_ word: UInt32) -> (destination: Int, immediate: UInt16, shift: Int, keepsOtherBits: Bool, isInverted: Bool, is64Bit: Bool)? {
+        guard (word & 0x1F80_0000) == 0x1280_0000 else { return nil }
+        let opcode = (word >> 29) & 0x3
+        guard opcode == 0 || opcode == 2 || opcode == 3 else { return nil }
+        let is64Bit = (word >> 31) != 0
+        let halfwordIndex = Int((word >> 21) & 0x3)
+        guard is64Bit || halfwordIndex < 2 else { return nil }
+        return (
+            destination: Int(word & 0x1F),
+            immediate: UInt16(truncatingIfNeeded: word >> 5),
+            shift: halfwordIndex * 16,
+            keepsOtherBits: opcode == 3,
+            isInverted: opcode == 0,
+            is64Bit: is64Bit
+        )
+    }
+
     /// `mov xd, xm`, which is `orr xd, xzr, xm`.
     @inlinable
     @_spi(Internals) public static func moveRegister(_ word: UInt32) -> (destination: Int, source: Int)? {
         guard word & 0xFFE0_FFE0 == 0xAA00_03E0 else { return nil }
         return (Int(word & 0x1F), Int((word >> 16) & 0x1F))
+    }
+
+    /// `mov xd, xm` (`orr xd, xzr, xm`) and `mov wd, wm` (`orr wd, wzr, wm`).
+    @inlinable
+    @_spi(Internals) public static func moveRegisterAnyWidth(_ word: UInt32) -> (destination: Int, source: Int, is64Bit: Bool)? {
+        guard (word & 0x7FE0_FFE0) == 0x2A00_03E0 else { return nil }
+        return (
+            destination: Int(word & 0x1F),
+            source: Int((word >> 16) & 0x1F),
+            is64Bit: (word >> 31) != 0
+        )
+    }
+
+    /// `orr xd, xn, #imm` and `orr wd, wn, #imm` (including the `mov rd, #imm`
+    /// bitmask alias when `source == zeroOrStackPointerRegister`).
+    @inlinable
+    @_spi(Internals) public static func orrImmediate(_ word: UInt32) -> (destination: Int, source: Int, immediate: UInt64, is64Bit: Bool)? {
+        guard (word & 0x7F80_0000) == 0x3200_0000 else { return nil }
+        let is64Bit = (word >> 31) != 0
+        let bitN = Int((word >> 22) & 1)
+        guard is64Bit || bitN == 0 else { return nil }
+        let rotateAmount = Int((word >> 16) & 0x3F)
+        let sizeField = Int((word >> 10) & 0x3F)
+        let combined = (bitN << 6) | (~sizeField & 0x3F)
+        guard combined >= 2 else { return nil }
+        let length = 63 - combined.leadingZeroBitCount
+        let levels = (1 << length) - 1
+        let onesMinusOne = sizeField & levels
+        guard onesMinusOne != levels else { return nil }
+        let effectiveRotate = rotateAmount & levels
+        let elementSize = 1 << length
+        let onesCount = onesMinusOne + 1
+        let rawElement: UInt64 = (UInt64(1) << onesCount) &- 1
+        let elementMask: UInt64 = elementSize == 64 ? ~UInt64(0) : ((UInt64(1) << elementSize) &- 1)
+        let rotatedElement: UInt64 = if effectiveRotate == 0 {
+            rawElement
+        } else {
+            ((rawElement >> effectiveRotate) | (rawElement << (elementSize - effectiveRotate))) & elementMask
+        }
+        let totalBits = is64Bit ? 64 : 32
+        var replicatedImmediate: UInt64 = 0
+        var bitOffset = 0
+        while bitOffset < totalBits {
+            replicatedImmediate |= rotatedElement << bitOffset
+            bitOffset += elementSize
+        }
+        return (
+            destination: Int(word & 0x1F),
+            source: Int((word >> 5) & 0x1F),
+            immediate: replicatedImmediate,
+            is64Bit: is64Bit
+        )
+    }
+
+    /// A 64-bit store to a base register plus a constant displacement:
+    /// `str xt, [xn, #uimm]`, `stur xt, [xn, #simm]`, and the pre-indexed
+    /// `str xt, [xn, #simm]!`.
+    @inlinable
+    @_spi(Internals) public static func store(_ word: UInt32) -> (source: Int, base: Int, displacement: Int64, writesBack: Bool)? {
+        let source = Int(word & 0x1F)
+        let base = Int((word >> 5) & 0x1F)
+        if (word & 0xFFC0_0000) == 0xF900_0000 {
+            return (source, base, Int64((word >> 10) & 0xFFF) << 3, false)
+        }
+        if (word & 0xFFE0_0C00) == 0xF800_0000 {
+            return (source, base, signExtended(UInt64((word >> 12) & 0x1FF), bitWidth: 9), false)
+        }
+        if (word & 0xFFE0_0C00) == 0xF800_0C00 {
+            return (source, base, signExtended(UInt64((word >> 12) & 0x1FF), bitWidth: 9), true)
+        }
+        return nil
     }
 
     /// `nop`.

@@ -520,7 +520,7 @@ C1. **检查点：`MachOKit` 底层无破坏且可直读真实解压 kernelcache
    - 依赖：C1
    - 行为：同 fileset 内不同子镜像获得互不碰撞的 `MachOTargetIdentifier.filesetImage` 与 `SharedCacheKey`；`address(forOffset:)` 对高半区与 fileset 子镜像返回准确未滑动 `vmaddr`；`SymbolValueOffsetConverter` 与 `CPlusPlusSymbolIndexStore` 正确索引 bit 63 = 1 的内核符号；子镜像 `resolveRebase(fileOffset:)` 走局部页查找不建全局字典。
    - 验收：`cd MachOKitExtensions && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKitExtensions --filter 'KernelAddressSymbolTests|MachOSymbolsTests|MachOCachesTests'` → 退出码 0，既有与新增测试全绿。
-   - 证据：
+   - 证据：Ultra 远端验收通过（commit `b2f1d9a`，`MachOSymbolsTests` 63/63 含 `KernelAddressSymbolTests` 3/3、`MachOCachesTests` 31/31 通过，退出码 0）。
 
 4. **`MachOKitExtensions` `FilesetImageLocator`、可执行段分离与 A64 解码扩充** —— 改动地图 `MachOKitExtensions` 第 6–8、13 行
    - 依赖：步骤 3
