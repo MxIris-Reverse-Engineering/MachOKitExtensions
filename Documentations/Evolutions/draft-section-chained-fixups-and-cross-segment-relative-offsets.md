@@ -46,7 +46,7 @@
 
 1. **`MachOKit` — 节内 Chained Fixups 回退**：
    - `MachOFile.dyldChainedFixups` 优先读取 `loadCommands.dyldChainedFixups`；若不存在，遍历 64 位与 32 位 `__TEXT` 段查找名为 `__chain_fixups` 且大小 ≥ `dyld_chained_fixups_header` 长度的节，按 `headerStartOffset + section.offset`（校验不越过 `fileHandle.size` 且无溢出）直接构造 `FileSlice` 返回 `DyldChainedFixups`。对来自 dyld shared cache 的镜像不触发该回退（共享缓存使用 slide info 而非 chained fixups）。
-   - `MachOImage.dyldChainedFixups` 同步对齐：缺失 `LC_DYLD_CHAINED_FIXUPS` 时查找 `(__TEXT, __chain_fixups)`，按 `section.address` 加 `vmaddrSlide` 定位内存指针构造 `DyldChainedFixups`。
+   - `MachOImage.dyldChainedFixups` 同步对齐：缺失 `LC_DYLD_CHAINED_FIXUPS` 时仅在非缓存、非 fileset 且 `textSegment.unsignedFileOffset == 0` 的镜像上查找 `(__TEXT, __chain_fixups)`，按 `UInt(bitPattern: ptr)` 叠加无符号段内偏移（`section.unsignedAddress - textSegment.unsignedVirtualMemoryAddress`，要求位于 `headerSize + header.layout.sizeofcmds` 之后且落在 `__TEXT` 文件映射虚拟区间内）构造 `DyldChainedFixups`，避开高半区 `vmaddrSlide` 强转 trap 与非零 `fileoff` 误指内存。
 2. **`MachOKit` 与 `MachOKitExtensions` — 通用高半区规范掩码**：
    - 将 `MachORepresentable.highHalfCanonicalMask` 与 `MachORepresentableWithCache.highHalfCanonicalMask` 同步改为按最低高半区段（`vmaddr >= 0xFFFF_0000_0000_0000`）的前导 1 位宽 `leadingOneBitCount` 推导规范掩码：
      - `leadingOneBitCount >= 25`（iOS 内核 `0xFFFF_FFF0...` 与 x86_64 内核 `0xFFFF_FF80...`）→ `0xFFFF_FF80_0000_0000`（25-bit）；
@@ -145,41 +145,23 @@ extension MachOFile {
     }
 
     private func _sectionChainedFixups() -> DyldChainedFixups? {
-        guard !isLoadedFromDyldCache, !isLoadedFromFileset else { return nil }
-        guard let section = _chainFixupsSection(),
-              section.size >= MemoryLayout<dyld_chained_fixups_header>.size else {
+        guard !isLoadedFromDyldCache,
+              !header.isInDyldCache,
+              !isLoadedFromFileset,
+              header.fileType != .fileset else {
             return nil
         }
-        let sectionOffset = section.offset
-        let (fileOffset, offsetOverflow) = headerStartOffset.addingReportingOverflow(sectionOffset)
-        guard !offsetOverflow,
-              fileOffset >= 0,
-              fileOffset <= fileHandle.size,
-              section.size <= fileHandle.size - fileOffset,
-              let fileSlice = try? fileHandle.fileSlice(
-                offset: fileOffset,
-                length: section.size
-              ) else {
-            return nil
-        }
-        return .init(fileSlice: fileSlice, isSwapped: isSwapped)
-    }
-
-    private func _chainFixupsSection() -> (offset: Int, size: Int)? {
-        if let text = loadCommands.text64,
-           let section = text.sections(in: self).first(where: { $0.sectionName == "__chain_fixups" }) {
-            return (section.offset, section.size)
-        }
-        if let text = loadCommands.text,
-           let section = text.sections(in: self).first(where: { $0.sectionName == "__chain_fixups" }) {
-            return (section.offset, section.size)
-        }
-        return nil
+        // Lookup (__TEXT, __chain_fixups) on text64 (64-bit) or text (32-bit), then validate:
+        // - not a zerofill section (S_ZEROFILL / S_GB_ZEROFILL / S_THREAD_LOCAL_ZEROFILL)
+        // - section.unsignedOffset >= UInt64(headerSize) + UInt64(header.layout.sizeofcmds)
+        // - section.unsignedSize >= UInt64(DyldChainedFixupsHeader.layoutSize)
+        // - [sectionOffset, sectionOffset + sectionSize) inside textSegment.fileRange (overflow-checked)
+        // - headerStartOffset + sectionFileOffset + byteCount within fileHandle.size
     }
 }
 ```
 
-`MachOImage.dyldChainedFixups` 采用对称回退：若 `loadCommands.dyldChainedFixups == nil` 且 `!header.isInDyldCache`，查找 `(__TEXT, __chain_fixups)` 并用 `ptr.advanced(by: section.offset)`（或 `UnsafeRawPointer(bitPattern: section.address + vmaddrSlide)`，对齐 `MachOImage` 既有 section 读法）构造 `DyldChainedFixups`。
+`MachOImage.dyldChainedFixups` 采用对称回退：缺失 `LC_DYLD_CHAINED_FIXUPS` 时，仅在 `!header.isInDyldCache`、`header.fileType != .fileset` 且 `textSegment.unsignedFileOffset == 0` 的镜像上查找 `(__TEXT, __chain_fixups)`，校验非 zerofill、尺寸不小于 `DyldChainedFixupsHeader.layoutSize`、虚拟区间落在 `textSegment.virtualMemoryRange` 与 `fileBackedVirtualMemoryRange` 内、段内无符号偏移 `>= UInt64(headerSize) + UInt64(header.layout.sizeofcmds)`，最终以 `UInt(bitPattern: ptr) + offsetInSegment`（含溢出检查）构造 `DyldChainedFixups`；当 `__TEXT.fileoff != 0` 时明确返回 `nil` 而不静默指向前置段内存。
 
 ### 2. `MachOKit` 与 `MachOKitExtensions`：泛化 `highHalfCanonicalMask`
 
@@ -227,35 +209,31 @@ internal struct SegmentFileMapping: Sendable {
 }
 
 extension MachOFile {
+    // SegmentFileMapping.collectSegmentFileMappings skips fileSize == 0 / virtualMemorySize == 0
+    // segments, clamps file range to min(fileSize, virtualMemorySize), guards UInt64.max wrap,
+    // and sorts by fileOffsetStart.
     package func advanceFileOffset(_ fileOffset: Int, byVirtualDelta delta: Int) -> Int {
         guard !isLoadedFromDyldCache, !isLoadedFromFileset else {
             return fileOffset + delta
         }
-        let directTarget = fileOffset &+ delta
         let mappings = cached.segmentFileMappings
-        guard let source = mappings.first(where: {
-            fileOffset >= $0.fileOffsetStart && fileOffset < $0.fileOffsetEnd
-        }) else {
-            return directTarget
+        guard let source = mappings.first(where: { $0.contains(fileOffset: fileOffset) }) else {
+            return fileOffset &+ delta
         }
-        if directTarget >= source.fileOffsetStart && directTarget < source.fileOffsetEnd {
+        let (directTarget, directOverflow) = fileOffset.addingReportingOverflow(delta)
+        if !directOverflow, source.contains(fileOffset: directTarget) {
             return directTarget
         }
         let sourceVirtualAddress = source.virtualAddressStart &+ UInt64(fileOffset - source.fileOffsetStart)
-        let targetVirtualAddress: UInt64
-        if delta >= 0 {
-            let (sum, overflow) = sourceVirtualAddress.addingReportingOverflow(UInt64(delta))
-            guard !overflow else { return directTarget }
-            targetVirtualAddress = sum
+        let (targetVirtualAddress, virtualOverflow): (UInt64, Bool) = if delta >= 0 {
+            sourceVirtualAddress.addingReportingOverflow(UInt64(delta))
         } else {
-            let (difference, overflow) = sourceVirtualAddress.subtractingReportingOverflow(UInt64(delta.magnitude))
-            guard !overflow else { return directTarget }
-            targetVirtualAddress = difference
+            sourceVirtualAddress.subtractingReportingOverflow(UInt64(delta.magnitude))
         }
-        guard let target = mappings.first(where: {
-            targetVirtualAddress >= $0.virtualAddressStart
-                && (targetVirtualAddress - $0.virtualAddressStart) < $0.virtualMemorySize
-        }) else {
+        guard !virtualOverflow else {
+            return directTarget
+        }
+        guard let target = mappings.first(where: { $0.contains(virtualAddress: targetVirtualAddress) }) else {
             return directTarget
         }
         let offsetInTarget = targetVirtualAddress - target.virtualAddressStart
@@ -289,19 +267,19 @@ public func advanceAddress(_ offset: Int, by delta: Int) -> Int {
 
 ## 落地步骤
 
-1. **[已完成] `MachOKit` 支持 `(__TEXT, __chain_fixups)` 节回退** —— 改动地图第 1、2、4 行
+1. **[已完成] `MachOKit` 支持 `(__TEXT, __chain_fixups)` 节回退** —— 改动地图第 1、2、4、5 行
    - 依赖：前置分支 `feature/kernelcache-and-non-rtti-cplusplus-classes` 合入 `MachOKit` `next`
    - 行为：`MachOFile.dyldChainedFixups` 与 `MachOImage.dyldChainedFixups` 在无 `LC_DYLD_CHAINED_FIXUPS` 时返回 `(__TEXT, __chain_fixups)` 的 `DyldChainedFixups`，不越界且不干扰共享缓存或 `MH_FILESET` 镜像
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKit --filter SectionChainedFixupsTests` → 退出码 0，合成 `ARM64E_USERLAND24` 节内 fixup 解码用例全通过
-   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter SectionChainedFixupsTests` → 退出码 0，`Executed 5 tests, with 0 failures`（覆盖 `MachOFile`/`MachOImage` `ARM64E_USERLAND24`、fat slice、高半区、32-bit、优先主路径与越界/zerofill/缓存守卫）。
+   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter SectionChainedFixupsTests` → 退出码 0，`Executed 8 tests, with 0 failures`（覆盖 `MachOFile`/`MachOImage` `ARM64E_USERLAND24`、fat slice、高半区、32-bit、优先主路径、load commands 区间与非零 `__TEXT.fileoff` 守卫及高半区掩码）。
 
 2. **[已完成] `MachOKit` 泛化 `highHalfCanonicalMask`** —— 改动地图第 3、4 行
    - 依赖：步骤 1
    - 行为：`stripPointerTags(of:)` 对 `0xFFFF_FC00_0000_0000`（22-bit）高半区段还原 bits 42…63，同时保持 macOS 17-bit 与 iOS 25-bit 内核行为不变
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，原有 17/25-bit 与新增 22-bit 用例全部通过
-   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，`Executed 13 tests, with 1 test skipped and 0 failures`（覆盖 22-bit、macOS `0xFFFF_FE00...` 17-bit、iOS 25-bit、16/24-bit 与多段乱序）。
+   - 证据：Ultra 运行 `queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter 'FilesetMachOTests|SectionChainedFixupsTests'` → 退出码 0，`Executed 14 tests, with 1 test skipped and 0 failures`（`FilesetMachOTests` 6 项含 1 项 opt-in 跳过、`SectionChainedFixupsTests` 8 项全通过）。
 
-3. **[已完成] `MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移并同步 `highHalfCanonicalMask`** —— 改动地图第 5、6、7、8 行
+3. **[已完成] `MachOKitExtensions` 修正 `MachOContext.advanceAddress` 跨段 BSS 偏移并同步 `highHalfCanonicalMask`** —— 改动地图第 6、7、8、9、10、11 行
    - 依赖：步骤 2
    - 行为：文件模式下跨 `__DATA` BSS 空洞进入后续段的相对直接/间接指针准确解析到目标文件偏移；同段指针与 dyld shared cache 镜像行为不变；`MachORepresentableWithCache.stripPointerTags(of:)` 同步支持 22-bit 高半区掩码不遮蔽 `MachOKit`
    - 验收：`queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/<agent>/SwiftPM/MachOKitExtensions --filter CrossSegmentRelativePointerTests` → 退出码 0，跨 BSS 空洞用例、同段快路径与 22-bit 掩码用例全通过
@@ -313,7 +291,7 @@ C1. **[已完成] 检查点：真实固件双样本零报错端到端验证** �
 
 ## 实测结果
 
-- **`MachOKit`**（Ultra，`queued-build swift test --filter 'FilesetMachOTests|SectionChainedFixupsTests'`）：退出码 0，13 项测试全部通过（1 项 opt-in fileset 跳过），零警告。
+- **`MachOKit`**（Ultra，`queued-build swift test --filter 'FilesetMachOTests|SectionChainedFixupsTests'`）：退出码 0，`Executed 14 tests, with 1 test skipped and 0 failures`（`SectionChainedFixupsTests` 8/8 通过、`FilesetMachOTests` 5/5 通过 + 1 项 opt-in fileset 跳过），零警告。
 - **`MachOKitExtensions`**（Ultra，`queued-build swift test` 对着新 `MachOKit` 分支）：`CrossSegmentRelativePointerTests`（13/13）、`ReaderKindCastScanTests`（2/2）、`FileMappingTests`（4/4）等 10 个测试目标全绿；仅 `CPlusPlusSymbolsTests` 的 `ImagePointerSlotsTests.cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 存在 23/35686 处既有基线差异（已在前置提交 `7d0de6b` 同机同条件复现出完全相同的 23 处差异）。
 - **端到端真实固件 `MachOSwiftSection` `swift-section dump`**（Ultra，不打任何补丁直读解包隔室）：
   - iOS 26.5.2（Type 3 `t8150`）：`APP/roottask` 16,377 行、**0 错误**（基线 1,046）；`APP/sharedcache` 72,317 行、**0 错误**（基线 4,005）
@@ -331,3 +309,4 @@ C1. **[已完成] 检查点：真实固件双样本零报错端到端验证** �
 | 2026-12-21 | 步骤 1 细节 | `MachOFile`/`MachOImage` 额外过滤 zerofill 节、`header.isInDyldCache`、`header.fileType == .fileset` 与落入 Mach-O 头部的越界节；`MachOImage` 用 `UInt(bitPattern: ptr)` 叠加无符号段内偏移以避开高半区 `vmaddrSlide` 强转 trap。 |
 | 2026-12-21 | 步骤 2 细节与同类同步 | 对照 Apple OSS xnu 确认 macOS `ARM_LARGE_MEMORY` 段起于 `0xFFFF_FE00...`（`leadingOneBitCount == 23`）但 `T1SZ_BOOT == 17`，因此 `leadingOneBitCount == 23` 保留 17-bit 掩码、下限夹取至 16 位以守住 `(minAddr \| mask) == minAddr`；步骤 2 顺带查出 `MachOKitExtensions` 的 `MachORepresentableWithCache+.swift` 存在同名遮蔽副本，纳入步骤 3 同批对齐。 |
 | 2026-12-21 | 步骤 3 细节 | `MachOFile.advanceFileOffset(_:byVirtualDelta:)` 定为 `package` 访问级别供 `MachOReading` 调用而不扩大公开 API 面；`SegmentFileMapping` 存 `virtualMemorySize` 与 `min(fileSize, virtualMemorySize)` 守卫段尾溢出与畸形段，并同步更新 `Documentations/Internal/ReadingContextAbstraction.md`。 |
+| 2026-12-21 | 审查加固 | 审查后收紧 `MachOFile`/`MachOImage` 节回退下界至 `headerSize + header.layout.sizeofcmds` 并为 `MachOImage` 补 `textSegment.unsignedFileOffset == 0` 守卫，同步更新 `MachOKit` DocC 与提案正文/网页版。 |
