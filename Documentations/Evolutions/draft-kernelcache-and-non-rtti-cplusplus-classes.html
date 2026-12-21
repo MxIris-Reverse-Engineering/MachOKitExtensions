@@ -592,7 +592,52 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="results">
   <h2>实测结果</h2>
-  <p>实现后填写。</p>
+  <p>以下数据在 <code>JH's Mac Studio Ultra</code>（M3 Ultra，macOS 27.2）上以 Debug 配置运行 <code>MachOKernelCacheTests</code>（15/15 全部通过）实测采集：</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>样本</th>
+        <th class="numeric">镜像数</th>
+        <th class="numeric">IOKit 类（vs <code>gMetaClass</code>）</th>
+        <th class="numeric">主虚表</th>
+        <th class="numeric">元类虚表</th>
+        <th class="numeric">非 <code>OSObject</code> 虚表</th>
+        <th class="numeric">纯虚槽位</th>
+        <th class="numeric">耗时（Debug）</th>
+        <th class="numeric">峰值 RSS</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>macOS 27 Preboot <code>kernelcache</code>（IMG4/LZFSE <code>MH_FILESET</code>）</td>
+        <td class="numeric">355</td>
+        <td class="numeric"><strong>3,826</strong> / 3,836（<strong>99.74%</strong>）</td>
+        <td class="numeric"><strong>3,800</strong>（99.32%）</td>
+        <td class="numeric"><strong>3,824</strong>（99.95%）</td>
+        <td class="numeric"><strong>843</strong></td>
+        <td class="numeric"><strong>4,170</strong></td>
+        <td class="numeric">开包复用 0.002s（首次 0.147s）；全量 16.195s</td>
+        <td class="numeric"><strong>283 MB</strong></td>
+      </tr>
+      <tr>
+        <td><code>/System/Library/Kernels/kernel.release.t6000</code>（独立 arm64e）</td>
+        <td class="numeric">1</td>
+        <td class="numeric"><strong>155</strong></td>
+        <td class="numeric"><strong>155</strong>（100%）</td>
+        <td class="numeric">—</td>
+        <td class="numeric"><strong>1</strong></td>
+        <td class="numeric">—</td>
+        <td class="numeric">1.410s</td>
+        <td class="numeric">同进程内测</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <ul>
+    <li><strong>跨 kext 虚函数命名（<code>com.apple.iokit.IOSurface</code> &rarr; <code>com.apple.kernel</code>）</strong>：<code>IOSurfaceRoot</code> 识别父类 <code>IOService</code>，主虚表 <strong>272</strong> 槽自动补全 <strong>262</strong> 继承槽 + <strong>10</strong> 覆写槽；<code>IOSurfaceRoot::MetaClass</code> 跨镜像关联至 <code>com.apple.kernel</code> 的 <code>OSMetaClass</code>（<code>__ZTV11OSMetaClass</code>）并命名继承/覆写虚函数。</li>
+    <li><strong>自动注册与低内存占用</strong>：链接 <code>MachOKernelCache</code> 自动注册至 <code>CPlusPlusClassProviderRegistry.shared</code>；外层与子镜像均按页区间解析 chained fixups 且 355 镜像共享单个 <code>FilesetImageLocator</code>，完整测试进程峰值 RSS 为 <strong>283 MB</strong>。</li>
+  </ul>
 </section>
 
 <section id="follow-ups">
