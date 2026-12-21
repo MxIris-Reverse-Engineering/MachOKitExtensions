@@ -40,6 +40,9 @@ extension MachOCached where Base == MachOFile {
         if base.isLoadedFromDyldCache, let cache = base.cache {
             return cache.resolveRebase(at: offset)
         }
+        if base.isLoadedFromFileset, let fileset = base.fileset {
+            return fileset.resolveRebase(at: offset)
+        }
         guard let pointer = fixupPointer(at: Int(offset)),
               pointer.fixupInfo.rebase != nil else {
             return nil
@@ -53,6 +56,9 @@ extension MachOCached where Base == MachOFile {
     public func resolveOptionalRebase(at offset: UInt64) -> UInt64? {
         if base.isLoadedFromDyldCache, let cache = base.cache {
             return cache.resolveOptionalRebase(at: offset)
+        }
+        if base.isLoadedFromFileset, let fileset = base.fileset {
+            return fileset.resolveOptionalRebase(at: offset)
         }
         guard let pointer = fixupPointer(at: Int(offset)),
               let rebase = pointer.fixupInfo.rebase,

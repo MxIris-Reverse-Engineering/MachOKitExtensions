@@ -85,6 +85,16 @@ extension MachOFile {
             return nil
         }
 
+        if isLoadedFromFileset, let fileset {
+            // Walk only the single page holding `offset` in the outer fileset
+            // instead of expanding the entire fileset's million-entry fixup map.
+            if let resolved = fileset.resolveOptionalRebase(at: offset) {
+                cached.storage.memoize(resolved, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
+                return resolved
+            }
+            return nil
+        }
+
         guard cached.dyldChainedFixups != nil else {
             // Legacy binaries (deployment target < macOS 12 / iOS 16) carry
             // no chained fixups; their rebased slots are listed only by the

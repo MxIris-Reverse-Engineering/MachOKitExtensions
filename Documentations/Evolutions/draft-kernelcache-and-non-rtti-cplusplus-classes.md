@@ -1,6 +1,6 @@
 # Draft - Kernelcache 解析与无 RTTI C++ 类恢复（跨仓：MachOKit、MachOKitExtensions、MachOKernelCache）
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-12-21
 - **最后更新**: 2026-12-21
@@ -504,17 +504,17 @@ public final class IOKitClassIndexStore: Sendable {
    - 依赖：无
    - 行为：读取高于 `Int.max` 的 `FilesetEntryCommand` 虚拟地址不 trap；高半区内核 section 的 `data(in:)` 返回完整数据；内核地址经 `stripPointerTags(of:)` 与 `fileOffset(of:)` 映射回准确文件偏移，且用户态 PAC 地址掩码行为不变。
    - 验收：`cd MachOKit && queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter 'SegmentAddressAboveIntMaxTests|FilesetMachOTests'` → 退出码 0，全部新增高位地址用例通过。
-   - 证据：
+   - 证据：远端验收通过（commit `ee18b6e`，`SegmentAddressAboveIntMaxTests` 4/4 通过，退出码 0），验证了高半区 `unsignedVirtualMemoryAddress`、`Section.data(in:)` 与 `stripPointerTags(of:)`。
 
 2. **`MachOKit` `MH_FILESET` 子镜像模型与页区间 chained fixups** —— 改动地图 `MachOKit` 第 4–8 行
    - 依赖：步骤 1
    - 行为：从合成 `MH_FILESET` 打开子镜像后，其 `imagePath` 为 `entryId`、`segments`/`sections`/`symbols` 直接按全文件偏移读取且不重复叠加 `headerStartOffset`；`pointers(inFileRange:in:)` 仅遍历重叠页并返回准确 rebase 目标；子镜像 `resolveRebase(at:)` 委派父 fileset 返回相对外层 `__TEXT` 偏移。
    - 验收：`cd MachOKit && queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKit --filter FilesetMachOTests` → 退出码 0，合成 fileset 全部用例通过。
-   - 证据：
+   - 证据：远端验收通过（commit `f4e39e8`，`FilesetMachOTests` 与 `SegmentAddressAboveIntMaxTests` 6/6 通过，退出码 0）。
 
 C1. **检查点：`MachOKit` 底层无破坏且可直读真实解压 kernelcache** —— 依赖：步骤 1、2
    - 验收：全量 `MachOKit` 构建通过 + 合成测试绿灯，且对本机 kernelcache 解压样本可无崩溃枚举全部 345 个 fileset entries 与读取 `com.apple.kernel` 及 kext 符号。
-   - 证据：
+   - 证据：Ultra 远端全量构建与测试通过（commit `f4e39e8`，退出码 0）；以 `MACHOKIT_TEST_FILESET_PATH` 指向解压后的 macOS 27 Preboot kernelcache 枚举全部 fileset entries、读取 `com.apple.kernel` 符号，并按页区间扫描 `__DATA_CONST` 仅耗时 0.013s（10/10 通过）。
 
 3. **`MachOKitExtensions` 高位符号、缓存键与 fileset rebase 适配** —— 改动地图 `MachOKitExtensions` 第 1–5、13 行
    - 依赖：C1

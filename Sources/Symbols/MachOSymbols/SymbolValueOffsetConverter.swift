@@ -52,10 +52,11 @@ public struct SymbolValueOffsetConverter: Sendable {
         }
     }
 
-    /// The index offset for `value`. A value that is no address in the image
-    /// — negative (bit 63 set) or outside every segment, as an absolute
-    /// symbol's constant can be — is returned unchanged, and so is one whose
-    /// file offset no `Int` holds: a malformed segment's.
+    /// The index offset for `value`. A value that lies outside every segment
+    /// (such as an absolute symbol's arbitrary constant, e.g. bit 63 set on
+    /// userland `N_ABS`) is returned unchanged, whereas a kernel's high-half
+    /// address (bit 63 set, e.g. `0xfffffe00...`) matches its segment and maps
+    /// to its non-negative file offset.
     public func offset(forSymbolValue value: Int) -> Int {
         switch accounting {
         case .unchanged:
@@ -63,8 +64,7 @@ public struct SymbolValueOffsetConverter: Sendable {
         case .sharedRegion(let sharedRegionStart):
             return value >= 0 ? value - sharedRegionStart : value
         case .segments(let segments):
-            guard value >= 0 else { return value }
-            let address = UInt64(value)
+            let address = UInt64(bitPattern: Int64(value))
             for segment in segments where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.virtualMemorySize {
                 let (fileOffset, overflows) = segment.fileOffset.addingReportingOverflow(address - segment.virtualMemoryAddress)
                 return overflows ? value : Int(exactly: fileOffset) ?? value

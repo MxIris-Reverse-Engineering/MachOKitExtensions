@@ -43,6 +43,10 @@ public enum MachOTargetIdentifier: Hashable {
     /// keeps one identity whether its cache was opened as the main file alone
     /// or with every subcache.
     case dyldCacheImage(path: String, uuid: UUID?, cacheUUID: UUID)
+    /// An image read from an enclosing `MH_FILESET` binary (such as a macOS 11+
+    /// or iOS 16+ kernelcache), keyed additionally by the outer fileset's UUID
+    /// so entries of different kernelcache builds never collide in `SharedCache`.
+    case filesetImage(path: String, uuid: UUID?, filesetUUID: UUID?)
 }
 
 extension MachOFile {
@@ -50,7 +54,7 @@ extension MachOFile {
         if let offset = fileOffset(of: address) {
             return offset.cast()
         } else {
-            return stripPointerTags(of: address).cast()
+            return Int(bitPattern: UInt(truncatingIfNeeded: stripPointerTags(of: address)))
         }
     }
 }
@@ -109,6 +113,10 @@ extension MachOFile: MachORepresentableWithCache, @unchecked @retroactive Sendab
         let uuid = loadCommands.info(of: LoadCommand.uuid)?.uuid
         if let cache {
             return .dyldCacheImage(path: imagePath, uuid: uuid, cacheUUID: cache.mainCacheHeader.uuid)
+        }
+        if let fileset {
+            let filesetUUID = fileset.loadCommands.info(of: LoadCommand.uuid)?.uuid
+            return .filesetImage(path: imagePath, uuid: uuid, filesetUUID: filesetUUID)
         }
         if let uuid {
             return .uuidFile(path: imagePath, uuid: uuid)
@@ -169,7 +177,44 @@ extension MachORepresentableWithCache {
         } else if let cache {
             return cache.mainCacheHeader.sharedRegionStart &+ unsignedOffset
         } else {
-            return UInt64((loadCommands.text64?.virtualMemoryAddress ?? loadCommands.text?.virtualMemoryAddress) ?? 0) &+ unsignedOffset
+            if offset >= 0, let machOFile = asMachOFile {
+                if machOFile.is64Bit {
+                    let segments = machOFile.segments64
+                    for segment in segments {
+                        let fileStart = segment.unsignedFileOffset
+                        let fileSize = segment.unsignedFileSize
+                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
+                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                        }
+                    }
+                    // Zero-fill tail (e.g. __DATA,__bss / __common where vmsize > filesize):
+                    // SymbolValueOffsetConverter maps addresses in that tail to fileStart + (vmaddr - seg.vmaddr).
+                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize && (segment.unsignedFileSize > 0 || segment.unsignedFileOffset > 0) {
+                        let fileStart = segment.unsignedFileOffset
+                        let virtualMemorySize = segment.unsignedVirtualMemorySize
+                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < virtualMemorySize {
+                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                        }
+                    }
+                } else {
+                    let segments = machOFile.segments32
+                    for segment in segments {
+                        let fileStart = segment.unsignedFileOffset
+                        let fileSize = segment.unsignedFileSize
+                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
+                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                        }
+                    }
+                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize && (segment.unsignedFileSize > 0 || segment.unsignedFileOffset > 0) {
+                        let fileStart = segment.unsignedFileOffset
+                        let virtualMemorySize = segment.unsignedVirtualMemorySize
+                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < virtualMemorySize {
+                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                        }
+                    }
+                }
+            }
+            return (preferredLoadAddress ?? 0) &+ unsignedOffset
         }
     }
 

@@ -59,6 +59,11 @@ public struct SharedCacheKey: Hashable, CustomStringConvertible, @unchecked Send
             hasher.combine(4 as UInt8)
             hasher.combine(uuid)
             hasher.combine(cacheUUID)
+        case .target(.filesetImage(let path, let uuid, let filesetUUID)):
+            hasher.combine(5 as UInt8)
+            hasher.combine(path)
+            hasher.combine(uuid)
+            hasher.combine(filesetUUID)
         case .target(.image(let baseAddress)):
             hasher.combine(1 as UInt8)
             hasher.combine(baseAddress)
