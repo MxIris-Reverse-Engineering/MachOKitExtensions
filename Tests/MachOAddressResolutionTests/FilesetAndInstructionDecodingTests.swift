@@ -423,4 +423,74 @@ struct FilesetAndInstructionDecodingTests {
         #expect(driverSlots.rebaseTarget(ofSlotAt: Self.driverSlotAddress) == Self.kernelTextExecAddress + 0x200)
         #expect(driverSlots.content(ofSlotAt: Self.driverSlotAddress) == .address(Self.kernelTextExecAddress + 0x200))
     }
+
+    @Test func imageAddressSpaceResolvesZeroFillBSSTailWithoutFollowingSegmentCollision() throws {
+        // Reproduces standalone kernel layout where __DATA has vmsize > filesize and
+        // __LINKINFO starts immediately at __DATA.fileoff + __DATA.filesize.
+        let textAddress: UInt64 = 0xFFFF_FE00_0700_0000
+        let dataAddress: UInt64 = 0xFFFF_FE00_0700_4000
+        let linkInfoAddress: UInt64 = 0xFFFF_FE00_0700_8000
+        var bytes = [UInt8](repeating: 0, count: 0x6000)
+
+        func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    bytes[offset + index] = byte
+                }
+            }
+        }
+        func writeString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                bytes[offset + index] = byte
+            }
+        }
+        func writeSegment64(
+            named name: String,
+            at offset: Int,
+            virtualMemoryAddress: UInt64,
+            virtualMemorySize: UInt64,
+            fileOffset: UInt64,
+            fileSize: UInt64,
+            protection: Int32
+        ) {
+            write(UInt32(0x19), at: offset)
+            write(UInt32(72), at: offset + 4)
+            writeString(name, at: offset + 8)
+            write(virtualMemoryAddress, at: offset + 24)
+            write(virtualMemorySize, at: offset + 32)
+            write(fileOffset, at: offset + 40)
+            write(fileSize, at: offset + 48)
+            write(protection, at: offset + 56)
+            write(protection, at: offset + 60)
+        }
+
+        writeSegment64(named: "__TEXT", at: 32, virtualMemoryAddress: textAddress, virtualMemorySize: 0x4000, fileOffset: 0, fileSize: 0x4000, protection: 5)
+        writeSegment64(named: "__DATA", at: 104, virtualMemoryAddress: dataAddress, virtualMemorySize: 0x4000, fileOffset: 0x4000, fileSize: 0x1000, protection: 3)
+        writeSegment64(named: "__LINKINFO", at: 176, virtualMemoryAddress: linkInfoAddress, virtualMemorySize: 0x1000, fileOffset: 0x5000, fileSize: 0x1000, protection: 1)
+
+        write(UInt32(0xFEED_FACF), at: 0)
+        write(UInt32(0x0100_000C), at: 4)
+        write(UInt32(0xC000_0002), at: 8)
+        write(UInt32(0x2), at: 12)
+        write(UInt32(3), at: 16)
+        write(UInt32(216), at: 20)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ImageAddressSpaceBSS-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let kernel = try MachOFile(url: url)
+        let addressSpace = ImageAddressSpace(of: kernel)
+
+        let bssAddress = dataAddress + 0x1200 // in __DATA zerofill tail (delta 0x1200 >= filesize 0x1000)
+        let bssRawOffset = Int(bitPattern: UInt(bssAddress))
+        #expect(addressSpace.address(forOffset: bssRawOffset) == bssAddress)
+        #expect(kernel.address(forOffset: bssRawOffset) == bssAddress)
+        // Meanwhile file offset 0x5200 maps cleanly to __LINKINFO + 0x200.
+        #expect(addressSpace.address(forOffset: 0x5200) == linkInfoAddress + 0x200)
+        #expect(kernel.address(forOffset: 0x5200) == linkInfoAddress + 0x200)
+        // Out-of-segment negative offsets still return nil in ImageAddressSpace.
+        #expect(addressSpace.address(forOffset: -16) == nil)
+    }
 }

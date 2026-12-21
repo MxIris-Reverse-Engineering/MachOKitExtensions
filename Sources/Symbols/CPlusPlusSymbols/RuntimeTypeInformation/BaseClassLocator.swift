@@ -167,8 +167,10 @@ final class BaseClassLocator: Sendable {
             }
             return codeRange(forImagePath: path) {
                 cacheImageLocator.image(containing: address).flatMap { other in
-                    other.segments.first { $0.segmentName == "__TEXT" }.map {
-                        $0.unsignedVirtualMemoryAddress ..< $0.unsignedVirtualMemoryAddress &+ $0.unsignedVirtualMemorySize
+                    other.segments.first { $0.segmentName == "__TEXT" }.flatMap { segment in
+                        let start = segment.unsignedVirtualMemoryAddress
+                        guard case (let end, false) = start.addingReportingOverflow(segment.unsignedVirtualMemorySize) else { return nil }
+                        return start ..< end
                     }
                 }
             }?.contains(address) ?? false
@@ -176,7 +178,10 @@ final class BaseClassLocator: Sendable {
             #if canImport(Darwin)
             guard let (other, headerAddress) = Self.processImage(containing: address) else { return false }
             return codeRange(forImagePath: other.imagePath) {
-                other.segments.first { $0.segmentName == "__TEXT" }.map { headerAddress ..< headerAddress &+ $0.unsignedVirtualMemorySize }
+                other.segments.first { $0.segmentName == "__TEXT" }.flatMap { segment in
+                    guard case (let end, false) = headerAddress.addingReportingOverflow(segment.unsignedVirtualMemorySize) else { return nil }
+                    return headerAddress ..< end
+                }
             }?.contains(address) ?? false
             #else
             return false

@@ -1,20 +1,21 @@
 # MachOAddressResolution
 
-从 Mach-O 文件里离线读出「一次调用最终落到哪」所需的几样东西：一个镜像的地址空间（`ImageAddressSpace`）、调用途经的跳板链（`StubChainResolver`）、任意指针槽里装着谁（`SlotResolver`），以及 dyld shared cache 里某个地址属于哪个镜像（`CacheImageLocator`）。不认识 Swift、ObjC 的任何元数据。
+从 Mach-O 文件里离线读出「一次调用最终落到哪」所需的几样东西：一个镜像的地址空间（`ImageAddressSpace`）、调用途经的跳板链（`StubChainResolver`）、任意指针槽里装着谁（`SlotResolver`）、dyld shared cache 里某个地址属于哪个镜像（`CacheImageLocator`），以及 `MH_FILESET` 里某个地址属于哪个子镜像（`FilesetImageLocator`）。不认识 Swift、ObjC 的任何元数据。
 
 - 来历：MachOSwiftSection 提案 0097 把它从那边的 `SwiftThunkAnalysis` 抽成 `CodeAddressResolution`，accessor thunk 读取与交叉引用的文件模式共用；提案 [0098 move-cross-reference-layers](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Evolutions/0098-move-cross-reference-layers.md) 把它搬来本包，改名 `MachOAddressResolution`，随 2.0.0 发布。
 - 依赖：MachOKit、`MachOKitExtensions`、`MachOReading`（`MachOFile.readElements`）、[ARM64InstructionDecoding](ARM64InstructionDecoding.md)（跳板形状）、FrameworkToolbox 的 `OSToolbox`（只为 `Mutex`）。
 - 使用方：本包的 [MachOCodeReferences](MachOCodeReferences.md)（文件模式）；MachOSwiftSection 的 `SwiftThunkAnalysis`（`MachOThunkEnvironment` 经它读槽、读桩、找 cache 镜像）与 `SwiftDeclarationRendering`（导出表偏移换地址）。
 - 接口都是 `@_spi(Internals) public`，只给这些使用方用，不承诺稳定。
 
-## 四个类型
+## 五个类型
 
 | 类型 | 做什么 |
 |---|---|
-| `ImageAddressSpace` | MachOSwiftSection 口径的 offset 与虚拟地址互换；段范围判断「在不在本镜像」；符号表的 `n_value`、导出表的相对 mach header 偏移各自换成地址 |
+| `ImageAddressSpace` | MachOSwiftSection 口径的 offset 与虚拟地址互换（含高半区 bit-63 符号值与 zerofill BSS 尾部）；段范围判断「在不在本镜像」；分离可执行代码区间 `executableRanges` / `isExecutableAddress(_:)`（覆盖 `__TEXT_EXEC`、`__TEXT_BOOT_EXEC`、`__KLD` 与无节可执行段）；符号表 `n_value`、导出表相对 mach header 偏移各自换成地址 |
 | `CacheImageLocator` | cache 里按地址找镜像（按 `imageInfos` 的加载地址二分），按路径懒打开并保留；镜像导出表里某个地址是哪个名字 |
+| `FilesetImageLocator` | `MH_FILESET`（如 macOS 11+ / iOS 16+ kernelcache）里按全部子镜像非 `__LINKEDIT` 段范围建二分索引，按虚拟地址或 bundle ID 懒打开并缓存子 `MachOFile`，并提供跨子镜像的 `isCode(_:)` 判断 |
 | `StubChainResolver` | 读一个地址上的跳板（GOT 桩、ld64 改写的桩、stub island、27 的 cache 共用 selector 桩），给出这一跳（`Hop`）；或者从一个地址起一路跟到终点，记下每一跳 |
-| `SlotResolver` | 任意指针槽里装着谁：bind 给符号名，rebase 给未滑动的目标地址。GOT、auth GOT、ObjC 的各类引用槽、ivar 偏移变量共用，哪个节算哪种槽由调用方说 |
+| `SlotResolver` | 任意指针槽里装着谁：bind 给符号名，rebase 给未滑动的目标地址（fileset 子镜像相对外层 fileset `__TEXT` 基址换算，经单页 chained fixups 解析不展开全表）。GOT、auth GOT、ObjC 的各类引用槽、ivar 偏移变量共用，哪个节算哪种槽由调用方说 |
 
 ## 关键契约
 
@@ -40,5 +41,7 @@
 `LazyBindSlotTests`（现编一个部署目标 macOS 11、`-interposable` 的 C dylib，经 `LC_DYLD_INFO_ONLY` 懒绑定 `malloc`、`free`、`puts` 和自己导出的函数）：每个 lazy 槽经 `SlotResolver` 叫出名字，绑到自身的那个经 `resolveSelfBind` 解到导出地址，`__stubs` 里每个桩一跳到槽后都有名字。`InstalledAppLazyBindTests` 对本机装着的 LinearMouse、UTM（主机切片仍是 lazy bind 时才跑）核对 MachOKit 解出的每个 lazy 槽与每个桩。
 
 `OpcodeRebaseSlotTests`（现编同一份 C 源码的两个可执行文件，一个部署目标 macOS 11、`-no_fixup_chains`，一个 macOS 13、链式 fixup；可执行文件的 `__TEXT` 在 0x100000000，偏移与地址差 4 GiB，两种口径一混就红）：两种文件里指向本镜像数据与函数的槽（含一个置着最高位的），`resolveRebase` 都答「目标减 `__TEXT`」，`SlotResolver` 都给出目标地址；存着像地址的数、却没有 fixup 的字答 `nil`；改写过的畸形 rebase 流（段号越界、偏移回绕、2^40 次重复）不 trap、不空转，段尾之外的不收。`InstalledAppOpcodeRebaseTests` 对本机装着的 LinearMouse、Ducky（主机切片仍靠 rebase opcode 时才跑）拿 MachOKit 自己展开的 `rebases` 当对照，核对每个指针槽。MachOCodeReferences 那边的 `OpcodeRebaseMemoryTests` 核对文件模式的内存读法与此一致。
+
+`FilesetAndInstructionDecodingTests`（合成高半区 `MH_FILESET` 与独立内核 fixture）：核对 `ImageAddressSpace` 分离 `__TEXT_EXEC` 可执行段、bit-63 符号值换算与 zerofill BSS 尾部不与后续段碰撞；核对 `FilesetImageLocator` 跨子镜像归属与 `isCode(_:)`、`SlotResolver` 对 fileset 子镜像的 rebase 换算，以及 `ARM64InstructionWord` 新增的 `moveWideImmediate` / `moveRegisterAnyWidth` / `orrImmediate` / `store` 解码。
 
 要 MachOSwiftSection 的 SymbolTestsCore 夹具的 `slotResolverResolvesStandaloneBinds` 留在那边（`StandaloneBindSlotTests`）；accessor thunk 读取经本模块的结果由那边的 `SwiftThunkAnalysisTests` 全套守着。

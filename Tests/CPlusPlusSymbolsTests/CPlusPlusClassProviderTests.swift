@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import MachOKit
-import MachOKitExtensions
+@testable import MachOKitExtensions
 @testable import CPlusPlusSymbols
 
 @Suite("CPlusPlusClassProviderTests")
@@ -29,9 +29,9 @@ struct CPlusPlusClassProviderTests {
     private static let kernelReleaseFunctionAddress: UInt64 = kernelTextExecAddress + 0x100
     private static let kernelReleaseFunctionOffset: Int = Int(kernelTextExecFileOffset + 0x100)
     private static let kernelMetaClassBSSAddress: UInt64 = dataAddress + 0x5040
-    private static let kernelMetaClassBSSOffset: Int = Int(dataFileOffset + 0x5040)
+    private static let kernelMetaClassBSSOffset: Int = Int(bitPattern: UInt(kernelMetaClassBSSAddress))
     private static let kernelSubClassMetaClassAddress: UInt64 = dataAddress + 0x5080
-    private static let kernelSubClassMetaClassOffset: Int = Int(dataFileOffset + 0x5080)
+    private static let kernelSubClassMetaClassOffset: Int = Int(bitPattern: UInt(kernelSubClassMetaClassAddress))
 
     private static let driverStartFunctionAddress: UInt64 = driverTextExecAddress + 0x200
     private static let driverStartFunctionOffset: Int = Int(driverTextExecFileOffset + 0x200)
@@ -531,7 +531,7 @@ struct CPlusPlusClassProviderTests {
         let driver = try #require(children.last)
 
         let slots = ImagePointerSlots(image: .file(driver))
-        #expect(slots.isFilesetChild)
+        #expect(slots.isFilesetImage)
         #expect(slots.isExecutable(offset: Self.driverStartFunctionOffset))
         #expect(!slots.isExecutable(offset: Self.driverVtableAddressPointOffset))
 
@@ -566,6 +566,31 @@ struct CPlusPlusClassProviderTests {
         let outerLocator = cache.locator(for: .file(fileset), dependencySearchPaths: nil)
         #expect(kernelLocator === driverLocator)
         #expect(kernelLocator === outerLocator)
+
+        // Removing one sibling keeps the shared locator alive for the other;
+        // removing the last active sibling automatically releases the shared locator.
+        cache.remove(for: .file(kernel))
+        #expect(cache.locator(for: .file(driver), dependencySearchPaths: nil) === driverLocator)
+        cache.remove(for: .file(driver))
+        let freshLocator = cache.locator(for: .file(kernel), dependencySearchPaths: nil)
+        #expect(freshLocator !== kernelLocator)
+    }
+
+    @Test func outerFilesetContainerNeverExpandsFixupMapInClassStoreOrPointerSlots() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OuterFilesetGuardTests-\(UUID().uuidString)")
+        try Self.makeSyntheticKernelFileset().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let fileset = try MachOFile(url: url)
+        let slots = ImagePointerSlots(image: .file(fileset))
+        #expect(slots.isFilesetImage)
+        #expect(!fileset.cached.storage.hasComputedFixupPointersByOffset)
+
+        let store = CPlusPlusClassIndexStore(symbolStore: .shared, providerRegistry: CPlusPlusClassProviderRegistry())
+        #expect(store.classes(in: fileset).isEmpty)
+        #expect(!fileset.cached.storage.hasComputedFixupPointersByOffset)
+        store.remove(for: fileset)
     }
 
     @Test func runtimeTypeInformationTakesPrecedenceAndEnrichesFromSupplementalProvider() throws {

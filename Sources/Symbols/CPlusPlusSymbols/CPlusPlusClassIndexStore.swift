@@ -122,14 +122,15 @@ public final class CPlusPlusClassIndexStore: Sendable {
     }
 
     /// Drops the image's index; the next query builds it again.
+    ///
+    /// For images inside an `MH_FILESET`, all sibling entries share a single
+    /// cross-image locator; the shared locator is automatically released once
+    /// the last active child entry of that fileset is removed, or immediately
+    /// when `remove(for:)` is called with the outer fileset `MachOFile`.
     public func remove(for machO: some MachORepresentableWithCache) {
         cache.remove(for: machO)
         if let image = IndexedImage(machO) {
-            if case .file(let file) = image, file.isLoadedFromFileset {
-                // Keep the shared outer fileset locator alive for sibling entries.
-            } else {
-                locators.remove(for: image)
-            }
+            locators.remove(for: image)
         }
     }
 
@@ -263,9 +264,14 @@ extension CPlusPlusClassIndexStore {
                 nil
             }
             let markers = RuntimeLibraryMarkers(for: image, cacheImageLocator: cacheImageLocator)
+            let isOuterFilesetContainer: Bool = if case .file(let file) = image, file.header.fileType == .fileset {
+                true
+            } else {
+                false
+            }
             let typeInfos: [TypeInfoRecord]
             let groupsByTypeInfo: [Int: [[VirtualTableRecord]]]
-            if slots.isFilesetChild && !markers.hasAddressOrInternalClassTypeInfoMarkers {
+            if isOuterFilesetContainer || (slots.isFilesetImage && !markers.hasAddressOrInternalClassTypeInfoMarkers) {
                 typeInfos = []
                 groupsByTypeInfo = [:]
             } else {
@@ -707,7 +713,12 @@ final class LocatorCache: Sendable {
         let dependencySearchPaths: [DependencySearchPath]?
     }
 
-    private let locatorsByKey = Mutex<[Key: BaseClassLocator]>([:])
+    private struct CacheState {
+        var locatorsByKey: [Key: BaseClassLocator] = [:]
+        var activeFilesetChildKeysByScopeKey: [AnyHashable: Set<AnyHashable>] = [:]
+    }
+
+    private let state = Mutex(CacheState())
 
     private static func locatorScopeKey(for image: IndexedImage) -> AnyHashable {
         if case .file(let file) = image, let fileset = file.fileset {
@@ -717,32 +728,59 @@ final class LocatorCache: Sendable {
     }
 
     func locator(for image: IndexedImage, dependencySearchPaths: [DependencySearchPath]?) -> BaseClassLocator {
+        let isFilesetChild: Bool
         let effectiveSearchPaths: [DependencySearchPath]?
         if case .file(let file) = image, file.isLoadedFromFileset || file.header.fileType == .fileset {
+            isFilesetChild = file.isLoadedFromFileset
             effectiveSearchPaths = nil
         } else {
+            isFilesetChild = false
             effectiveSearchPaths = dependencySearchPaths
         }
-        let key = Key(imageKey: Self.locatorScopeKey(for: image), dependencySearchPaths: effectiveSearchPaths)
+        let scopeKey = Self.locatorScopeKey(for: image)
+        let key = Key(imageKey: scopeKey, dependencySearchPaths: effectiveSearchPaths)
+        let childKey = isFilesetChild ? image.key : nil
         // The key is not `Sendable`: its image key is an `AnyHashable` (of an
         // identifier that can hold a pointer), and `withLock` refuses to
         // store a non-`Sendable` value this thread still holds. Made here,
         // outside the lock, as before: the first `identifier` of a file
         // reads its load commands.
-        return locatorsByKey.withLockUnchecked { locatorsByKey in
-            if let existing = locatorsByKey[key] {
+        return state.withLockUnchecked { state in
+            if let childKey {
+                state.activeFilesetChildKeysByScopeKey[scopeKey, default: []].insert(childKey)
+            }
+            if let existing = state.locatorsByKey[key] {
                 return existing
             }
             let created = BaseClassLocator(root: image, dependencySearchPaths: effectiveSearchPaths)
-            locatorsByKey[key] = created
+            state.locatorsByKey[key] = created
             return created
         }
     }
 
     func remove(for image: IndexedImage) {
         let scopeKey = Self.locatorScopeKey(for: image)
-        locatorsByKey.withLockUnchecked { locatorsByKey in
-            locatorsByKey = locatorsByKey.filter { $0.key.imageKey != scopeKey }
+        let isFilesetChild: Bool = if case .file(let file) = image, file.isLoadedFromFileset {
+            true
+        } else {
+            false
+        }
+        let childKey = isFilesetChild ? image.key : nil
+        state.withLockUnchecked { state in
+            if let childKey {
+                if var activeChildren = state.activeFilesetChildKeysByScopeKey[scopeKey] {
+                    activeChildren.remove(childKey)
+                    if activeChildren.isEmpty {
+                        state.activeFilesetChildKeysByScopeKey.removeValue(forKey: scopeKey)
+                        state.locatorsByKey = state.locatorsByKey.filter { $0.key.imageKey != scopeKey }
+                    } else {
+                        state.activeFilesetChildKeysByScopeKey[scopeKey] = activeChildren
+                    }
+                }
+            } else {
+                state.activeFilesetChildKeysByScopeKey.removeValue(forKey: scopeKey)
+                state.locatorsByKey = state.locatorsByKey.filter { $0.key.imageKey != scopeKey }
+            }
         }
     }
 }

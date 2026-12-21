@@ -7,7 +7,7 @@
 - **所属愿景**: 无
 - **关联提案**: [0004-split-symbol-language](0004-split-symbol-language.md)、[0006-cplusplus-class-hierarchy](0006-cplusplus-class-hierarchy.md)
 - **实现分支 / PR**: `feature/kernelcache-and-non-rtti-cplusplus-classes`（跨 `MachOKit`、`MachOKitExtensions` 与新建私有仓库 `MachOKernelCache`）
-- **配套文档**: 待定 —— 落地时登记实现说明 / 使用指南的链接
+- **配套文档**: [CPlusPlusClasses.md](../Internal/CPlusPlusClasses.md)、[MachOAddressResolution.md](../Internal/MachOAddressResolution.md)、[ARM64InstructionDecoding.md](../Internal/ARM64InstructionDecoding.md)、[SharedCache.md](../Internal/SharedCache.md)、[SymbolIndex.md](../Internal/SymbolIndex.md)（与本次改动同批更新）
 - **网页版**: `draft-kernelcache-and-non-rtti-cplusplus-classes.html`
 
 ## 摘要
@@ -81,7 +81,7 @@
      - 收集所有子镜像对构造器及其 stub 跳板（`ARM64Trampoline`）的调用点，在局部窗口内线性追踪寄存器状态，还原 `(metaClassOffset, className, superMetaClassAddress, instanceSize)` 与紧随其后的 `[x0]` 元类虚表指针 `metaVtable`；
      - 从 `com.apple.kernel` 的 `__ZTV8OSObject` 动态确定 `getMetaClass()` 槽位索引（不硬编码 `slot[7]`），对数据段候选虚表（含剥离符号的虚表与有符号 `__ZTV`）反解该槽位返回值并绑定主虚表；
      - 对未被 IOKit 类认领的有符号 `__ZTV*`（排除 `__ZTT`/`__ZTC`），按 `-fno-rtti` 布局（`offset_to_top <= 0`、`RTTI == 0`、连续可执行函数槽）恢复主/副虚表。
-   - **强类型模型与自动桥接**：对外暴露 `IOKitClass`、`IOKitMetaClass` 与 `IOKitClassIndexStore`（含 `bundleIdentifier`、`instanceSize`、`metaClassAddress`、`virtualTable`、`metaVirtualTable`、`superClass` 与派生类树）；同时通过薄 C target（`__attribute__((constructor))` + `@c` 桥接，仿 `SymbolLanguageRegistry`）自动向 `CPlusPlusClassProviderRegistry.shared` 注册，业务类与 `Foo::MetaClass` 一并保留注入，亦提供显式注册方法供测试隔离。
+   - **强类型模型与自动桥接**：对外暴露 `IOKitClass`、`IOKitClassIndexStore` 及 `CPlusPlusClass.MetadataKind.ioKitMetaClass`（含 `bundleIdentifier`、`instanceSize`、`metaClassAddress`、`virtualTable`、`metaVirtualTable`、`superClass` 与派生类树）；同时通过薄 C target（`__attribute__((constructor))` + `@_cdecl` 桥接，仿 `SymbolLanguageRegistry`）自动向 `CPlusPlusClassProviderRegistry.shared` 注册，业务类与 `Foo::MetaClass` 一并保留注入，亦提供显式注册方法供测试隔离。
 
 ### 非目标
 
@@ -98,7 +98,7 @@
 
 | 文件 / 类型 | 动作 | 改什么 | 为什么 | 步骤 |
 |---|---|---|---|---|
-| `Sources/MachOKit/LoadCommand/FilesetEntryCommand.swift` · `FilesetEntryCommand` | 修改 | 新增 `unsignedVirtualMemoryAddress: UInt64`、`unsignedFileOffset: UInt64` | 避免高半区 `vmaddr` 经 `numericCast` trap | 1 |
+| `Sources/MachOKit/LoadCommand/FilesetEntryCommand.swift` & `SegmentCommand+UnsignedFields.swift` & `SegmentCommand.swift` | 修改 | 新增 `FilesetEntryCommand.unsignedVirtualMemoryAddress`、`unsignedFileOffset` 与无符号段几何辅助 | 避免高半区 `vmaddr` 经 `numericCast` trap | 1 |
 | `Sources/MachOKit/LoadCommand/Model/Section+Data.swift` · `SectionProtocol` | 修改 | `data(in: MachOFile)` 改用 `unsignedAddress` 与 `unsignedVirtualMemoryAddress` | 避免高半区内核 section 返回 `nil` | 1 |
 | `Sources/MachOKit/Protocol/MachORepresentable.swift` · `MachORepresentable` | 修改 | `stripPointerTags(of:)` 识别高半区内核镜像（`.fileset` 或段 `vmaddr >= 0xFFFF_0000_0000_0000`）跳过用户态掩码 | 防止 `fileOffset(of:)` 把 `0xfffffe...` 清零错配 | 1 |
 | `Sources/MachOKit/MachOFile.swift` · `MachOFile` | 修改 | 新增 `headerStartOffsetInFileset`、`isLoadedFromFileset`、`fileset: MachOFile?`、`init(url:imagePath:headerStartOffsetInFileset:fileset:)`；`cmdsStartOffset` 叠加它；`resolveRebase`/`resolveOptionalRebase` 委派父 `fileset` | 匹配 `MH_FILESET` 子镜像“头在子偏移、段/符号相对外层 0”的真实布局 | 2 |
@@ -114,12 +114,12 @@
 | `Sources/Core/MachOKitExtensions/MachORepresentableWithCache.swift` · `MachOTargetIdentifier`, `MachOFile` | 修改 | `MachOTargetIdentifier` 新增 `.filesetImage(path:uuid:filesetUUID:)`；`address(forOffset:)` 对 fileset / 高半区文件改经段表由文件偏移映射回 `UInt64` 虚拟地址 | 防止 345 个子镜像撞缓存键，修复 `text64.virtualMemoryAddress` trap 与非连续段错位 | 3 |
 | `Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift` · `MachORepresentableWithCache` | 修改 | `vmaddrMask` / `stripPointerTags` 与 `MachOKit` 同步保护内核高半区地址 | 消除重复掩码截断 | 3 |
 | `Sources/Images/MachOCaches/SharedCacheKey.swift` · `SharedCacheKey` | 修改 | `hash(into:)` 增加 `.filesetImage` 分支 | 保持 `SharedCache` 高速低碰撞哈希 | 3 |
-| `Sources/Core/MachOKitExtensions/MachOFile+.swift` & `Cached/MachOCached+ChainedFixups.swift` | 修改 | fileset 子镜像 `resolveRebase(fileOffset:)` 委派父 fileset 按页解析，不触发父 fileset 全量 `fixupPointers` | 防止单次查询触发百万指针全量构建 | 3 |
-| `Sources/Symbols/MachOSymbols/SymbolValueOffsetConverter.swift` & `SymbolSweep.swift` | 修改 | 移除 `guard value >= 0`，改用 `UInt64(bitPattern: Int64(value))` 按段映射；export trie 偏移兼容 fileset 子镜像 | 让 40 万+ 高位内核符号正确归入文件偏移索引 | 3 |
-| `Sources/Analysis/MachOAddressResolution/ImageAddressSpace.swift` | 修改 | `address(forSymbolValue:)` 兼容 bit 63 = 1；新增 `executableRanges` 与 `isExecutableAddress(_:)`（检查 `.execute` 权限或指令节，含 `__TEXT_EXEC` / `__KLD`） | 内核代码不在 `__TEXT` 而在 `__TEXT_EXEC` | 4 |
+| `Sources/Core/MachOKitExtensions/MachOFile+.swift` & `Cached/MachOCached+ChainedFixups.swift` & `Cached/MachOCacheStorage.swift` | 修改 | fileset 外层与子镜像 `resolveRebase(fileOffset:)` 委派按页解析，不触发全量 `fixupPointers`；`MachOCacheStorage` 暴露内部测试检查属性 | 防止单次查询触发百万指针全量构建 | 3 |
+| `Sources/Symbols/MachOSymbols/SymbolValueOffsetConverter.swift` & `SymbolSweep.swift` | 修改 | 移除 `guard value >= 0`，改用 `UInt64(bitPattern: Int64(value))` 按段映射（落盘字节转文件偏移，zerofill BSS 尾部保留原始虚拟地址防与后续段碰撞）；export trie 偏移兼容 fileset 子镜像 | 让 40 万+ 高位内核符号正确归入索引 | 3 |
+| `Sources/Analysis/MachOAddressResolution/ImageAddressSpace.swift` & `SlotResolver.swift` | 修改 | `address(forSymbolValue:)` 兼容 bit 63 = 1；新增 `executableRanges` 与 `isExecutableAddress(_:)`（含 `__TEXT_EXEC` / `__KLD`）；`SlotResolver` 支持 fileset 子镜像相对外层 `__TEXT` 换算 rebase | 内核代码位于 `__TEXT_EXEC` 且子镜像 rebase 相对外层基址 | 4 |
 | `Sources/Analysis/MachOAddressResolution/FilesetImageLocator.swift` · `FilesetImageLocator` | 新增 | 按 `MH_FILESET` 所有子镜像段范围建二分查找表，提供 `image(containing:)`、`image(forBundleIdentifier:)`、`isCode(_:)` | 支撑跨 kext 数据/代码归属与虚函数补名 | 4 |
-| `Sources/Analysis/ARM64InstructionDecoding/ARM64InstructionWord.swift` | 修改 | 补充 `moveWideImmediate`（`movz`/`movk`）、`moveRegister`、`orrImmediate`（位掩码解码）与 `store`（64 位 `str [xn, #uimm]`） | 供 `MachOKernelCache` 零 Capstone 追踪 `OSMetaClass` 构造参数与 `metaVtable` 写入 | 4 |
-| `Sources/Symbols/CPlusPlusSymbols/RuntimeTypeInformation/ImagePointerSlots.swift` & `BaseClassLocator.swift` | 修改 | 去掉 `Int(exactly:)`，对高半区与 fileset 子镜像按段页区间经父 fileset 解码指针槽；`BaseClassLocator` 接入 `FilesetImageLocator` 与 `isExecutableAddress` | 让现有虚表扫描与跨镜像补名原生支持 fileset 内核 | 5 |
+| `Sources/Analysis/ARM64InstructionDecoding/ARM64InstructionWord.swift` | 修改 | 补充 `moveWideImmediate`（`movz`/`movk`/`movn`）、`moveRegisterAnyWidth`、`orrImmediate`（位掩码解码）与 `store`（64 位 `str`/`stur`） | 供 `MachOKernelCache` 零 Capstone 追踪 `OSMetaClass` 构造参数与 `metaVtable` 写入 | 4 |
+| `Sources/Symbols/CPlusPlusSymbols/RuntimeTypeInformation/{ImagePointerSlots,BaseClassLocator,RuntimeLibraryMarkers}.swift` | 修改 | 去掉 `Int(exactly:)`，对高半区与 fileset（含外层容器）按页区间解码指针槽、跳过无标记 RTTI 扫描；`BaseClassLocator` 接入 `FilesetImageLocator` 与 `isExecutableAddress` | 让现有虚表扫描与跨镜像补名原生支持 fileset 内核且不展开全量 fixups | 5 |
 | `Sources/Symbols/CPlusPlusSymbols/CPlusPlusClass.swift` · `CPlusPlusClass` | 修改 | 纯增量新增开放 struct `MetadataKind`（`.runtimeTypeInformation`、`.virtualTableSymbol`）、`metadataKind` 与 `instanceSize: Int?` | 3.x 零破坏承载无 RTTI 与 IOKit 类元信息 | 5 |
 | `Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassProviderRegistry.swift` · `CPlusPlusClassProviderRegistry`, `CPlusPlusClassProviding`, `CPlusPlusSupplementalClass` | 新增 | 线程安全注册表（含 `generation` 失效）与外部类提供协议及值类型载体 | 供 `MachOKernelCache` 无侵入注入内核类与虚表 | 5 |
 | `Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassIndexStore.swift` · `CPlusPlusClassIndexStore` | 修改 | 监听 `CPlusPlusClassProviderRegistry.generation`，在构建 `Storage` 时合并外部提供者类记录并接入既有 `ClassResolver` / `VirtualFunctionNaming` | 统一暴露 RTTI + 外部无 RTTI 类及跨 kext 虚函数命名 | 5 |
@@ -132,9 +132,9 @@
 | `Package.swift` | 新增 | Swift 6.2 + upcoming features，仅 Apple 平台（macOS 10.15+ / iOS 13+ / visionOS 1+），依赖 `MachOKit`、`MachOKitExtensions`、`FrameworkToolbox`；product `MachOKernelCache` + 内部自动注册 C target `MachOKernelCacheAutoRegistration` | 独立私有包供 `RuntimeViewer` 与 `Machina` 接入 | 6 |
 | `Sources/MachOKernelCache/Container/{ASN1DERReader,IMG4Parser,LZFSEDecompressor,LZSSDecompressor,KernelCacheContainer,KernelCacheError}.swift` | 新增 | 纯 Swift ASN.1 DER 解析 `IMG4`/`IM4P`（检测 `KBAG` 报错）、`Compression` LZFSE 解压、纯 Swift `complzss` + Adler32 解压、按指纹落盘缓存与纯 `Data` 解包 | 原生读取磁盘/IPSW 原始压缩 kernelcache | 6 |
 | `Sources/MachOKernelCache/Model/{KernelCache,KernelCacheEntry}.swift` | 新增 | 多镜像容器（统一封装 `MH_FILESET`、独立 `MH_EXECUTE`、独立 `MH_KEXT_BUNDLE`）、按 bundle ID 与虚拟地址索引子镜像 | 对外提供类似 `FullDyldCache` 的内核容器 API | 6 |
-| `Sources/MachOKernelCache/Analysis/{ARM64MiniEmulator,OSMetaClassScanner}.swift` | 新增 | 定位 `OSMetaClass` 双构造器（符号表 + stripped 字符串交叉引用回退），结合 `ARM64InstructionWord` 与 stub 解析扫描构造调用点，还原类名、父类、`instanceSize` 与 `metaVtable` | 在无 RTTI 与 stripped 内核上还原全部 IOKit 类层次 | 7 |
+| `Sources/MachOKernelCache/Analysis/{KernelMemoryReader,ARM64MiniEmulator,OSMetaClassScanner}.swift` | 新增 | `KernelMemoryReader` 统一高半地址段映射/指针解码；定位 `OSMetaClass` 双构造器（符号表 + 独立 kext 外部 bind + stripped 字符串交叉引用回退），结合 `ARM64InstructionWord` 与 stub 解析扫描构造调用点，还原类名、父类、`instanceSize` 与 `metaVtable` | 在无 RTTI、独立 kext 与 stripped 内核上还原全部 IOKit 类层次 | 7 |
 | `Sources/MachOKernelCache/Analysis/{KernelVirtualTableScanner,IOKitClass,IOKitClassIndexStore}.swift` | 新增 | 动态定位 `__ZTV8OSObject` 的 `getMetaClass()` 槽位反查主虚表；扫描未认领的有符号 `__ZTV*` 非 `OSObject` 虚表；提供强类型 `IOKitClass` 与按镜像/容器缓存的 `IOKitClassIndexStore` | 交付强类型 IOKit 模型并覆盖全部 8,200+ 内核虚表 | 8 |
-| `Sources/MachOKernelCache/Integration/CPlusPlusClassStoreBridge.swift` & `Sources/MachOKernelCacheAutoRegistration/AutoRegister.c` | 新增 | 实现 `CPlusPlusClassProviding`（保留业务类与 `Foo::MetaClass`）并通过 `__attribute__((constructor))` + `@c` 自动注册，同时提供显式注册入口 | 让 `CPlusPlusClassIndexStore` 消费方无缝看到 kernelcache 类 | 8 |
+| `Sources/MachOKernelCache/Integration/CPlusPlusClassStoreBridge.swift` & `Sources/MachOKernelCacheAutoRegistration/{kernelcache_registration.c,include/kernelcache_registration.h}` | 新增 | 实现 `CPlusPlusClassProviding`（保留业务类与 `Foo::MetaClass`）并通过 `__attribute__((constructor))` + `@_cdecl` 锚点自动注册，同时提供显式注册入口 | 让 `CPlusPlusClassIndexStore` 消费方无缝看到 kernelcache 类 | 8 |
 | `Tests/MachOKernelCacheTests/{ContainerTests,SyntheticIOKitTests,SystemKernelCacheCensusTests}.swift` | 新增 | 合成 IMG4/IM4P/LZSS/LZFSE 测试、合成 ARM64 `OSMetaClass` + `getMetaClass` 测试，以及本机真实 macOS 27 kernelcache 普查测试 | 验证解压正确性、算法边界与实机覆盖率/耗时 | 6, 7, 8 |
 
 ## 架构图
@@ -149,7 +149,7 @@
 |   | Model/       KernelCache, KernelCacheEntry                  | |
 |   | Analysis/    ARM64MiniEmulator, OSMetaClassScanner,         | |
 |   |              KernelVirtualTableScanner, IOKitClassIndexStore| |
-|   | Integration/ CPlusPlusClassStoreBridge <-- AutoRegister.c   | |
+|   | Integration/ CPlusPlusClassStoreBridge <-- kernelcache_registration.c | |
 |   +-----------------------------+-------------------------------+ |
 +---------------------------------|---------------------------------+
                                   | registers provider & reads images

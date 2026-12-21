@@ -27,6 +27,7 @@ public struct SymbolValueOffsetConverter: Sendable {
         let virtualMemoryAddress: UInt64
         let virtualMemorySize: UInt64
         let fileOffset: UInt64
+        let fileSize: UInt64
     }
 
     private enum Accounting {
@@ -47,16 +48,37 @@ public struct SymbolValueOffsetConverter: Sendable {
         } else {
             // Read once: `segments` walks the load commands on every access.
             accounting = .segments(machOFile.is64Bit
-                ? machOFile.segments64.map { SegmentMapping(virtualMemoryAddress: UInt64($0.layout.vmaddr), virtualMemorySize: UInt64($0.layout.vmsize), fileOffset: UInt64($0.layout.fileoff)) }
-                : machOFile.segments32.map { SegmentMapping(virtualMemoryAddress: UInt64($0.layout.vmaddr), virtualMemorySize: UInt64($0.layout.vmsize), fileOffset: UInt64($0.layout.fileoff)) })
+                ? machOFile.segments64.map {
+                    SegmentMapping(
+                        virtualMemoryAddress: UInt64($0.layout.vmaddr),
+                        virtualMemorySize: UInt64($0.layout.vmsize),
+                        fileOffset: UInt64($0.layout.fileoff),
+                        fileSize: UInt64($0.layout.filesize)
+                    )
+                }
+                : machOFile.segments32.map {
+                    SegmentMapping(
+                        virtualMemoryAddress: UInt64($0.layout.vmaddr),
+                        virtualMemorySize: UInt64($0.layout.vmsize),
+                        fileOffset: UInt64($0.layout.fileoff),
+                        fileSize: UInt64($0.layout.filesize)
+                    )
+                })
         }
     }
 
-    /// The index offset for `value`. A value that lies outside every segment
-    /// (such as an absolute symbol's arbitrary constant, e.g. bit 63 set on
-    /// userland `N_ABS`) is returned unchanged, whereas a kernel's high-half
-    /// address (bit 63 set, e.g. `0xfffffe00...`) matches its segment and maps
-    /// to its non-negative file offset.
+    /// The index offset for `value`.
+    ///
+    /// - Addresses backed by file bytes (`delta < segment.fileSize`) map
+    ///   bijectively to their non-negative file offset (`segment.fileOffset + delta`),
+    ///   including high-half kernel addresses (bit 63 set, e.g. `0xfffffe00...`).
+    /// - Addresses in a segment's zero-fill BSS tail (`delta >= segment.fileSize`)
+    ///   have no file bytes; projecting them past `segment.fileOffset + fileSize`
+    ///   would collide with the next file-backed segment (`__LINKEDIT`,
+    ///   `__HIBDATA`, `__LINKINFO`, etc.), so they stay under their raw virtual
+    ///   address `value`.
+    /// - Values outside every segment (such as userland `N_ABS` constants) stay
+    ///   unchanged.
     public func offset(forSymbolValue value: Int) -> Int {
         switch accounting {
         case .unchanged:
@@ -66,7 +88,11 @@ public struct SymbolValueOffsetConverter: Sendable {
         case .segments(let segments):
             let address = UInt64(bitPattern: Int64(value))
             for segment in segments where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.virtualMemorySize {
-                let (fileOffset, overflows) = segment.fileOffset.addingReportingOverflow(address - segment.virtualMemoryAddress)
+                let delta = address - segment.virtualMemoryAddress
+                guard delta < segment.fileSize else {
+                    return value
+                }
+                let (fileOffset, overflows) = segment.fileOffset.addingReportingOverflow(delta)
                 return overflows ? value : Int(exactly: fileOffset) ?? value
             }
             return value

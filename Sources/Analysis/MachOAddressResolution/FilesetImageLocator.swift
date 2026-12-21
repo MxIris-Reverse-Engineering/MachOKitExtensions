@@ -196,12 +196,12 @@ import OSToolbox
         segmentRanges.sort { ($0.range.lowerBound, $0.range.upperBound) < ($1.range.lowerBound, $1.range.upperBound) }
         var prefixMaxUpperBounds: [UInt64] = []
         prefixMaxUpperBounds.reserveCapacity(segmentRanges.count)
-        var runningMax: UInt64 = 0
+        var runningMaximum: UInt64 = 0
         for entry in segmentRanges {
-            if entry.range.upperBound > runningMax {
-                runningMax = entry.range.upperBound
+            if entry.range.upperBound > runningMaximum {
+                runningMaximum = entry.range.upperBound
             }
-            prefixMaxUpperBounds.append(runningMax)
+            prefixMaxUpperBounds.append(runningMaximum)
         }
 
         let mergedExecutableRanges = Self.mergeRanges(rawExecutableRanges)

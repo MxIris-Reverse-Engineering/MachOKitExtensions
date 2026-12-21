@@ -182,15 +182,21 @@ import MachOKit
         if let sharedRegionStart {
             return UInt64(bitPattern: Int64(offset)) &+ sharedRegionStart
         }
-        guard offset >= 0 else { return nil }
-        let unsignedOffset = UInt64(offset)
-        for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
-            return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
-        }
-        // Zero-fill tail (e.g. __DATA,__bss / __common where vmsize > filesize).
-        for segment in segments where segment.virtualMemorySize > segment.fileSize && (segment.fileSize > 0 || segment.fileOffset > 0) {
-            if unsignedOffset >= segment.fileOffset, unsignedOffset - segment.fileOffset < segment.virtualMemorySize {
+        let unsignedOffset = UInt64(bitPattern: Int64(offset))
+        if offset >= 0 {
+            for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
                 return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
+            }
+        }
+        // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
+        // SymbolValueOffsetConverter leaves BSS symbols at their raw virtual address
+        // so they never collide with subsequent file-backed segments.
+        for segment in segments where segment.virtualMemorySize > segment.fileSize {
+            if unsignedOffset >= segment.virtualMemoryAddress {
+                let delta = unsignedOffset - segment.virtualMemoryAddress
+                if delta >= segment.fileSize, delta < segment.virtualMemorySize {
+                    return unsignedOffset
+                }
             }
         }
         return nil

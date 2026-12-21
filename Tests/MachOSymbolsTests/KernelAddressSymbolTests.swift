@@ -483,22 +483,30 @@ struct KernelAddressSymbolTests {
         // address(forOffset:) maps non-contiguous __TEXT, __DATA_CONST and __DATA BSS tail back to high-half addresses.
         #expect(kernel.address(forOffset: Int(Self.kernelTextFileOffset + 0x10)) == Self.kernelTextAddress + 0x10)
         #expect(kernel.address(forOffset: Int(Self.dataConstFileOffset + 0x10)) == Self.kernelVtableAddress)
-        let expectedBSSOffset = Int(Self.dataFileOffset + (Self.kernelMetaClassBSSAddress - Self.dataAddress))
-        #expect(kernel.address(forOffset: expectedBSSOffset) == Self.kernelMetaClassBSSAddress)
+        let rawBSSSymbolValue = Int(bitPattern: UInt(Self.kernelMetaClassBSSAddress))
+        #expect(kernel.address(forOffset: rawBSSSymbolValue) == Self.kernelMetaClassBSSAddress)
+
+        // A BSS symbol whose naive `dataFileOffset + delta` would overlap __LINKEDIT
+        // (`dataFileOffset + dataFileSize == linkEditFileOffset`) still resolves to its
+        // exact __DATA BSS virtual address rather than being shadowed by __LINKEDIT.
+        let linkEditShadowingBSSAddress = Self.dataAddress + Self.dataFileSize + 0x20
+        let rawShadowingBSSValue = Int(bitPattern: UInt(linkEditShadowingBSSAddress))
+        let converter = SymbolValueOffsetConverter(for: kernel)
+        #expect(converter.offset(forSymbolValue: rawShadowingBSSValue) == rawShadowingBSSValue)
+        #expect(kernel.address(forOffset: rawShadowingBSSValue) == linkEditShadowingBSSAddress)
+        #expect(kernel.address(forOffset: Int(Self.linkEditFileOffset + 0x20)) == Self.linkEditAddress + 0x20)
 
         // SymbolValueOffsetConverter maps bit-63 kernel values and keeps out-of-segment constants unchanged.
-        let converter = SymbolValueOffsetConverter(for: kernel)
         let rawVtableSymbolValue = Int(bitPattern: UInt(Self.kernelVtableAddress))
-        let rawBSSSymbolValue = Int(bitPattern: UInt(Self.kernelMetaClassBSSAddress))
         let absoluteConstantValue = Int(bitPattern: UInt(0x8000_0000_0000_1234))
         #expect(converter.offset(forSymbolValue: rawVtableSymbolValue) == Int(Self.dataConstFileOffset + 0x10))
-        #expect(converter.offset(forSymbolValue: rawBSSSymbolValue) == expectedBSSOffset)
+        #expect(converter.offset(forSymbolValue: rawBSSSymbolValue) == rawBSSSymbolValue)
         #expect(converter.offset(forSymbolValue: absoluteConstantValue) == absoluteConstantValue)
 
         // SymbolIndexStore indexes high-half C++ symbols in each child without collision.
         let store = SymbolIndexStore(languageRegistry: SymbolLanguageRegistry())
         #expect(store.offset(ofSymbolNamed: "__ZTV8OSObject", in: kernel) == Int(Self.dataConstFileOffset + 0x10))
-        #expect(store.offset(ofSymbolNamed: "__ZN8OSObject10gMetaClassE", in: kernel) == expectedBSSOffset)
+        #expect(store.offset(ofSymbolNamed: "__ZN8OSObject10gMetaClassE", in: kernel) == rawBSSSymbolValue)
         #expect(store.offset(ofSymbolNamed: "__ZN15SyntheticDriver10gMetaClassE", in: driver) == Int(Self.dataConstFileOffset + 0x4018))
         #expect(store.offset(ofSymbolNamed: "__ZN15SyntheticDriver10gMetaClassE", in: kernel) == nil)
     }

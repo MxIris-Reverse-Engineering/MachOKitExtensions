@@ -61,9 +61,9 @@ final class ImagePointerSlots: @unchecked Sendable {
         case processImage(headerAddress: UInt64, imageAddressRanges: [Range<UInt64>])
     }
 
-    /// Whether this image is an `MH_FILESET` child (which carries no bind
-    /// symbols and only rebased pointers from its enclosing fileset).
-    var isFilesetChild: Bool {
+    /// Whether this image is an `MH_FILESET` container or one of its child
+    /// entries (carrying no bind symbols and using paged chained fixups).
+    var isFilesetImage: Bool {
         if case .filesetFile = source {
             return true
         }
@@ -85,7 +85,8 @@ final class ImagePointerSlots: @unchecked Sendable {
                     sharedRegionStart: sharedRegionStart,
                     imageAddressRanges: Self.imageAddressRanges(of: file)
                 )
-            } else if file.isLoadedFromFileset, let fileset = file.fileset, let outerTextAddress = fileset.preferredLoadAddress {
+            } else if let outerFileset = file.fileset ?? (file.header.fileType == .fileset ? file : nil),
+                      let outerTextAddress = outerFileset.preferredLoadAddress {
                 source = .filesetFile(
                     outerTextAddress: outerTextAddress,
                     imageAddressRanges: Self.imageAddressRanges(of: file),
@@ -324,7 +325,7 @@ final class ImagePointerSlots: @unchecked Sendable {
     /// `LC_DYLD_CHAINED_FIXUPS`.
     private func decodeFilesetDataSlots() -> [Int: Content] {
         guard case .file(let file) = image,
-              let fileset = file.fileset,
+              let fileset = file.fileset ?? (file.header.fileType == .fileset ? file : nil),
               let chainedFixups = fileset.cached.dyldChainedFixups,
               case .filesetFile(let outerTextAddress, let imageAddressRanges, let offsetForAddress) = source else {
             return [:]

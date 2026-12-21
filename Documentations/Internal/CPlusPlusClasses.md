@@ -16,21 +16,22 @@
 
 | 子系统 | 文件（`Sources/Symbols/CPlusPlusSymbols/`） |
 |---|---|
-| 公开类型 | `CPlusPlusClass.swift`、`CPlusPlusVirtualTable.swift`（含 `CPlusPlusVirtualFunction`） |
+| 公开类型 | `CPlusPlusClass.swift`（含 `MetadataKind`、`metadataKind`、`instanceSize`）、`CPlusPlusVirtualTable.swift`（含 `CPlusPlusVirtualFunction`）、`CPlusPlusClassProviderRegistry.swift`（`CPlusPlusClassProviding`、`CPlusPlusSupplementalClass`、`CPlusPlusSupplementalVirtualTable`） |
 | store 与索引 | `CPlusPlusClassIndexStore.swift`（`Storage`、查询时的 `ClassResolver`、`LocatorCache`）、驱逐组 `.cPlusPlusClassStore` |
 | 读指针 | `RuntimeTypeInformation/IndexedImage.swift`、`ImagePointerSlots.swift` |
 | libc++abi 的标记 | `RuntimeTypeInformation/RuntimeLibraryMarkers.swift` |
 | 找 typeinfo 与 vtable | `RuntimeTypeInformation/TypeInfoScanner.swift`、`VirtualTableScanner.swift` |
 | 补名与跨镜像 | `RuntimeTypeInformation/VirtualFunctionNaming.swift`、`BaseClassLocator.swift` |
-| 测试 | `Tests/CPlusPlusSymbolsTests/` 的 `ImagePointerSlotsTests`、`CPlusPlusClassIndexStoreTests`、`CPlusPlusVirtualFunctionNamingTests`、`CPlusPlusClassIndexCensusTests`，辅助在 `ClassIndexTestImages.swift`；夹具在 `Tests/CPlusPlusSymbolsFixture/Fixture.cpp` 的 `hierarchy` 命名空间 |
+| 测试 | `Tests/CPlusPlusSymbolsTests/` 的 `ImagePointerSlotsTests`、`CPlusPlusClassIndexStoreTests`、`CPlusPlusVirtualFunctionNamingTests`、`CPlusPlusClassProviderTests`、`CPlusPlusClassIndexCensusTests`，辅助在 `ClassIndexTestImages.swift`；夹具在 `Tests/CPlusPlusSymbolsFixture/Fixture.cpp` 的 `hierarchy` 命名空间 |
 
-## 读指针的三条路（`ImagePointerSlots`）
+## 读指针的四条路（`ImagePointerSlots`）
 
-偏移一律用符号索引的口径：进程内镜像是相对 mach header 的偏移，cache 里的镜像是「未滑动地址减 `sharedRegionStart`」，独立文件是文件偏移（见 `SymbolValueOffsetConverter`）。
+偏移一律用符号索引的口径：进程内镜像是相对 mach header 的偏移，cache 里的镜像是「未滑动地址减 `sharedRegionStart`」，独立文件与 fileset 子镜像的落盘字节是文件偏移（zerofill BSS 尾部保留原始虚拟地址，见 `SymbolValueOffsetConverter`）。
 
 | 镜像 | 一个槽位装着什么 | 怎么判断「不是指针」 |
 |---|---|---|
 | 独立文件 | 复用 `machO.cached.fixupPointers`（整文件的链式指针表，随 `MachOFile` 常驻、与别的使用方共享）；rebase 给本镜像偏移，bind 给符号名、addend 和来源库。没有链式 fixup 的旧文件读 `rebases` 与 `bindingSymbols`（opcode） | 表里没有这一格 |
+| `MH_FILESET` 及子镜像 | 按本镜像数据段的文件偏移区间调用外层 fileset 的 `pointers(inFileRange:in:)` 分页解码 chained fixups（绝不展开外层百万级 `fixupPointers`）；地址落在本镜像段内给本镜像偏移，否则给 fileset 内的未滑动地址；外层容器自身在 `Storage` 中跳过 RTTI 扫描 | 页区间内没有 fixup 记录 |
 | dyld shared cache 里的文件 | 逐槽 `DyldCache.resolveOptionalRebase(at:)`，不经带记忆的 `resolveRebase(fileOffset:)`（那会把每个槽都记进字典）；地址落在本镜像段里给本镜像偏移，否则给 cache 里的未滑动地址 | 值在 `[-2^31, 2^31)` 之内 |
 | 进程内镜像 | 直接读内存，用 `InProcessContext.addressMask` 去掉签名与 tag | 同上 |
 
@@ -67,8 +68,17 @@
 | 根镜像 | 怎么找基类所在的镜像 |
 |---|---|
 | 进程内 | `dladdr` 找到地址所在的已加载镜像 |
+| `MH_FILESET` 子镜像 | 同一个 fileset 内由 `FilesetImageLocator` 按全部子镜像非 `__LINKEDIT` 段建二分索引查找归属镜像，并经 `SymbolValueOffsetConverter` 换算偏移；同 fileset 内所有子镜像在 `LocatorCache` 中按外层 `fileset.identifier` 共享单一 `BaseClassLocator`（移走最后一个活跃子镜像或外层 fileset 时自动释放） |
 | cache 里的文件 | 同一个 cache 里找。代码地址用 `CacheImageLocator`（按各镜像 `__TEXT` 的起点二分，每个 cache 一个）。typeinfo 这样的数据地址不能这么找：cache 把各镜像的数据段集中放在文本之后，按起点找会落到不相干的镜像（实测把 libc++ 的 typeinfo 归到了 `libobjcMsgSend11.dylib`）。所以先核对候选镜像的段范围，对不上再沿根镜像的依赖逐个打开核对（最多 512 个，按 cache 镜像清单的 install name 找到各自的文本起点） |
 | 独立文件 | `FileDependencyLocator` 按 bind 来源库的 install name 找。库的导出表里这个符号若标着 re-export，就按条目里的库序号与原名到那个库里找（macOS 27 的 libc++ 就这样逐个符号转出 libc++abi 的 `std::exception`，它没有 `LC_REEXPORT_DYLIB`）；不是 re-export 又没有定义，再跟着 `LC_REEXPORT_DYLIB` 整库转出往下找。最多 4 层。flat 或 weak 查找的 bind 没有来源库，按根镜像的依赖顺序逐个找 |
+
+## 外部类提供者扩展点（`CPlusPlusClassProviderRegistry`）
+
+针对 `-fno-rtti` 二进制（例如 Apple kernelcache 中的 IOKit `OSMetaClass` 与无 RTTI `__ZTV*` 虚表），外部库可通过 `CPlusPlusClassProviderRegistry` 向 `CPlusPlusClassIndexStore` 注册 `CPlusPlusClassProviding` 提供者，在保留 3.x 纯增量兼容（`CPlusPlusClass.typeInfoOffset: Int` 不变，增量新增 `metadataKind: CPlusPlusClass.MetadataKind` 与 `instanceSize: Int?`）的前提下注入 `CPlusPlusSupplementalClass` 与 `CPlusPlusSupplementalVirtualTable`：
+
+- 注册表维护单调递增的 `generation`（重复注册同 `identifier` 忽略），新提供者注册时 `CPlusPlusClassIndexStore` 自动清空旧代数缓存，确保先查后注册场景也能拿到完整类表。
+- 合并策略：同一 `qualifiedName` 同时存在标准 RTTI 与外部提供者记录时，标准 RTTI 保持权威（保留 `.runtimeTypeInformation` 与原 `typeInfoOffset`），仅补充缺失的虚表或 `instanceSize`。
+- `CPlusPlusClassProviderTests` 覆盖注册表代数失效、跨 fileset 虚函数补名、单页 `ImagePointerSlots`、共享 `LocatorCache` 生命周期与外层 `MH_FILESET` 防展开守卫。
 
 - 独立文件的默认搜索路径是 `DependencySearchPath.inferred(forRoot:)` 加本机 cache；`@rpath` 兄弟框架要用带 `dependencySearchPaths:` 的重载显式给出（`MachODependencies` 不展开 `@rpath`）。
 - store 按「镜像身份 + 搜索路径」缓存定位器（`LocatorCache`），基类镜像的索引经同一个 store 在 `SharedCache` 里缓存。

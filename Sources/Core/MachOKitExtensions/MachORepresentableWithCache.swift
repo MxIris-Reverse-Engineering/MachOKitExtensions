@@ -181,39 +181,48 @@ extension MachORepresentableWithCache {
         } else if let cache {
             return cache.mainCacheHeader.sharedRegionStart &+ unsignedOffset
         } else {
-            if offset >= 0, let machOFile = asMachOFile {
+            if let machOFile = asMachOFile {
                 if machOFile.is64Bit {
                     let segments = machOFile.segments64
-                    for segment in segments {
-                        let fileStart = segment.unsignedFileOffset
-                        let fileSize = segment.unsignedFileSize
-                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
-                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                    if offset >= 0 {
+                        for segment in segments {
+                            let fileStart = segment.unsignedFileOffset
+                            let fileSize = segment.unsignedFileSize
+                            if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
+                                return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                            }
                         }
                     }
-                    // Zero-fill tail (e.g. __DATA,__bss / __common where vmsize > filesize):
-                    // SymbolValueOffsetConverter maps addresses in that tail to fileStart + (vmaddr - seg.vmaddr).
-                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize && (segment.unsignedFileSize > 0 || segment.unsignedFileOffset > 0) {
-                        let fileStart = segment.unsignedFileOffset
-                        let virtualMemorySize = segment.unsignedVirtualMemorySize
-                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < virtualMemorySize {
-                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                    // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
+                    // SymbolValueOffsetConverter retains raw virtual addresses for BSS symbols
+                    // so they never collide with the next file-backed segment's file offsets.
+                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
+                        let virtualStart = segment.unsignedVirtualMemoryAddress
+                        if unsignedOffset >= virtualStart {
+                            let delta = unsignedOffset - virtualStart
+                            if delta >= segment.unsignedFileSize, delta < segment.unsignedVirtualMemorySize {
+                                return unsignedOffset
+                            }
                         }
                     }
                 } else {
                     let segments = machOFile.segments32
-                    for segment in segments {
-                        let fileStart = segment.unsignedFileOffset
-                        let fileSize = segment.unsignedFileSize
-                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
-                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                    if offset >= 0 {
+                        for segment in segments {
+                            let fileStart = segment.unsignedFileOffset
+                            let fileSize = segment.unsignedFileSize
+                            if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
+                                return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                            }
                         }
                     }
-                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize && (segment.unsignedFileSize > 0 || segment.unsignedFileOffset > 0) {
-                        let fileStart = segment.unsignedFileOffset
-                        let virtualMemorySize = segment.unsignedVirtualMemorySize
-                        if unsignedOffset >= fileStart, unsignedOffset - fileStart < virtualMemorySize {
-                            return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
+                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
+                        let virtualStart = segment.unsignedVirtualMemoryAddress
+                        if unsignedOffset >= virtualStart {
+                            let delta = unsignedOffset - virtualStart
+                            if delta >= segment.unsignedFileSize, delta < segment.unsignedVirtualMemorySize {
+                                return unsignedOffset
+                            }
                         }
                     }
                 }
