@@ -7,7 +7,7 @@
 - **所属愿景**: 无
 - **关联提案**: [draft-kernelcache-and-non-rtti-cplusplus-classes](draft-kernelcache-and-non-rtti-cplusplus-classes.md)（前置基线：高位内核地址、按段 `fileoff` 解析 chained fixups 与 `seg_info_offset == 0` 跳过）
 - **实现分支 / PR**: `feature/section-chained-fixups-and-cross-segment-relative-offsets`（跨 `MachOKit` 与 `MachOKitExtensions`，叠在各自 `feature/kernelcache-and-non-rtti-cplusplus-classes` 之上）
-- **配套文档**: 待定 —— 落地时评估同步 `Documentations/Internal/ReadingContextAbstraction.md`
+- **配套文档**: [ReadingContextAbstraction.md](../Internal/ReadingContextAbstraction.md)（已同批同步跨段 BSS 相对偏移规则）与 `MachOKit` DocC `RebasesBindsAndChainedFixups.md`
 - **网页版**: `draft-section-chained-fixups-and-cross-segment-relative-offsets.html`
 
 ## 摘要
@@ -47,9 +47,12 @@
 1. **`MachOKit` — 节内 Chained Fixups 回退**：
    - `MachOFile.dyldChainedFixups` 优先读取 `loadCommands.dyldChainedFixups`；若不存在，遍历 64 位与 32 位 `__TEXT` 段查找名为 `__chain_fixups` 且大小 ≥ `dyld_chained_fixups_header` 长度的节，按 `headerStartOffset + section.offset`（校验不越过 `fileHandle.size` 且无溢出）直接构造 `FileSlice` 返回 `DyldChainedFixups`。对来自 dyld shared cache 的镜像不触发该回退（共享缓存使用 slide info 而非 chained fixups）。
    - `MachOImage.dyldChainedFixups` 同步对齐：缺失 `LC_DYLD_CHAINED_FIXUPS` 时查找 `(__TEXT, __chain_fixups)`，按 `section.address` 加 `vmaddrSlide` 定位内存指针构造 `DyldChainedFixups`。
-2. **`MachOKit` — 通用高半区规范掩码**：
-   - 将 `MachORepresentable.highHalfCanonicalMask` 改为根据高半区段（`vmaddr >= 0xFFFF_0000_0000_0000`）的最小地址动态计算前导 1 位宽：统计 `(~minimumHighAddress).leadingZeroBitCount`（夹取到合理范围 `16...32` 位，避免被高位全 1 的极端地址误拉窄），构造 `~UInt64(0) << (64 - leadingOnes)`。
-   - 核对等价性：macOS `T1SZ = 17`（`0xFFFF_FE00...` 最小段 ≥ `0xFFFF_8000_0000_0000`）与 iOS `T1SZ = 25`（`0xFFFF_FF80_0000_0000`）保持原有掩码；`T1SZ = 22`（`0xFFFF_FC00_0000_0000`）自然得到 `0xFFFF_FC00_0000_0000`。
+2. **`MachOKit` 与 `MachOKitExtensions` — 通用高半区规范掩码**：
+   - 将 `MachORepresentable.highHalfCanonicalMask` 与 `MachORepresentableWithCache.highHalfCanonicalMask` 同步改为按最低高半区段（`vmaddr >= 0xFFFF_0000_0000_0000`）的前导 1 位宽 `leadingOneBitCount` 推导规范掩码：
+     - `leadingOneBitCount >= 25`（iOS 内核 `0xFFFF_FFF0...` 与 x86_64 内核 `0xFFFF_FF80...`）→ `0xFFFF_FF80_0000_0000`（25-bit）；
+     - `leadingOneBitCount == 23`（macOS `ARM_LARGE_MEMORY` 内核与 fileset kext `0xFFFF_FE00...`，`T1SZ_BOOT == 17`）→ `0xFFFF_8000_0000_0000`（17-bit）；
+     - 其余 `16...24`（含 22-bit `0xFFFF_FC00...`、16-bit `0xFFFF_0000...`、24-bit `0xFFFF_FF00...`）→ `~UInt64(0) << (64 - max(leadingOneBitCount, 16))`。
+   - 保持 `(minimumHighAddress | mask) == minimumHighAddress` 不变式，不破坏 macOS 17-bit 与 iOS 25-bit 内核行为，且消除 `MachORepresentableWithCache` 对 `MachOKit` 实现的遮蔽。
 3. **`MachOKitExtensions` — `MachOContext` 跨段相对偏移换算**：
    - 仅当 `MachOContext` 包装的是离线文件（`machO.asMachOFile != nil` 且不在 dyld shared cache 中——共享缓存内部 `MachOContext` 使用的是缓存内虚拟偏移而非裸文件偏移，内存 `MachOImage` 天然按虚拟地址排布）时，`advanceAddress(_ offset: Int, by delta: Int)` 先通过镜像级缓存的段区间表检查 `offset` 所属段：
      - **同段快路径**：若 `offset + delta` 仍落在该段的文件范围内（覆盖 99%+ 常规相对指针，如 `__TEXT` 内部引用），直接返回 `offset + delta`，零额外查表。
@@ -70,10 +73,13 @@
 | `MachOKit/Sources/MachOKit/MachOImage.swift` · `MachOImage.dyldChainedFixups` | 修改 | 与 `MachOFile` 对齐，内存路径回退查找 `(__TEXT, __chain_fixups)` | 遵守 MachOKit 规则：保持文件与内存路径语义一致 | 1 |
 | `MachOKit/Sources/MachOKit/Protocol/MachORepresentable.swift` · `highHalfCanonicalMask` | 修改 | 按高半区最小段地址动态推导规范前导 1 掩码，覆盖 22-bit 等任意 `T1SZ` | 修复 `0xFFFF_FC00_0000_0000` 等高半区镜像的 PAC 位还原不完整 | 2 |
 | `MachOKit/Tests/MachOKitTests/SectionChainedFixupsTests.swift` | 新增 | 合成 Mach-O 单元测试：节内 `(__TEXT, __chain_fixups)`、`ARM64E_USERLAND24` 解码、无 `LC_DYLD_CHAINED_FIXUPS` 边界、22-bit 高半区掩码 | 按 MachOKit 验证策略用合成夹具锁定行为，不依赖本机系统路径 | 1–2 |
-| `MachOKitExtensions/Sources/Core/MachOKitExtensions/Cached/MachOCacheStorage.swift`（或相邻缓存文件）· `SegmentFileMapping` | 修改 | 为 `MachOFile` 缓存紧凑的段 `(vmRange, fileRange)` 映射表与 `advanceFileOffset(_:by:)` 辅助 | 避免每次相对指针解析重扫 load commands | 3 |
+| `MachOKit/Sources/MachOKit/Documentation.docc/RebasesBindsAndChainedFixups.md` | 修改 | 补充无 `LC_DYLD_CHAINED_FIXUPS` 时对 `(__TEXT, __chain_fixups)` 节的回退说明 | 保持公开 DocC 与实现一致 | 1 |
+| `MachOKitExtensions/Sources/Core/MachOKitExtensions/Cached/MachOCacheStorage.swift` · `MachOCacheStorage` | 修改 | 新增 `CacheSlot<[SegmentFileMapping]>` 缓存槽，随镜像生命周期线程安全复用 | 避免每次相对指针解析重扫 load commands | 3 |
+| `MachOKitExtensions/Sources/Core/MachOKitExtensions/Cached/SegmentFileMapping.swift` · `SegmentFileMapping` & `MachOFile.advanceFileOffset(_:byVirtualDelta:)` | 新增 | 紧凑段 `(virtualAddressStart, virtualMemorySize, fileOffsetStart, fileOffsetEnd)` 映射表与 `package` 级溢出安全换算辅助 | 支持 64/32 位段、跳过 zerofill 段、正负偏移无符号溢出保护 | 3 |
 | `MachOKitExtensions/Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift` · `highHalfCanonicalMask` | 修改 | 与 `MachOKit` 对齐 `highHalfCanonicalMask` 推导规则（22-bit / 17-bit / 25-bit / 16...24-bit），避免在 `MachORepresentableWithCache` 上遮蔽 `MachOKit` 的 22-bit 掩码 | 防止上层经 `MachORepresentableWithCache` 调用 `stripPointerTags(of:)` 时回退为 17-bit | 3 |
 | `MachOKitExtensions/Sources/Reading/MachOReading/ReadingContext/MachOContext.swift` · `MachOContext.advanceAddress(_:by:)` | 修改 | 文件模式非缓存镜像跨段相对偏移先经虚拟地址空间再映回目标段文件偏移 | 消除跨 `__DATA` BSS 空洞进入后续段时的相对指针错位 | 3 |
-| `MachOKitExtensions/Tests/MachOReadingTests/CrossSegmentRelativePointerTests.swift` | 新增 | 合成含 `__TEXT` / `__DATA`(带 BSS 空洞) / `__PDATA` 三段 Mach-O 测试相对直接与间接指针解析，及 dyld cache 路径不受影响测试 | 锁定跨 BSS 空洞语义与同段快路径回归 | 3 |
+| `MachOKitExtensions/Tests/MachOReadingTests/CrossSegmentRelativePointerTests.swift` | 新增 | 合成含 `__TEXT` / `__DATA`(带 BSS 空洞) / `__PDATA` 三段 Mach-O 测试相对直接与间接指针解析、dyld cache/fileset 路径及 22-bit 高半区掩码 | 锁定跨 BSS 空洞语义、同段快路径与高半区掩码回归 | 3 |
+| `MachOKitExtensions/Documentations/Internal/ReadingContextAbstraction.md` | 修改 | 补充文件模式下 `MachOContext.advanceAddress(_:by:)` 跨段 BSS 换算与缓存段映射说明 | 同步维护者内部实现说明 | 3 |
 
 ## 架构图
 
@@ -175,33 +181,39 @@ extension MachOFile {
 
 `MachOImage.dyldChainedFixups` 采用对称回退：若 `loadCommands.dyldChainedFixups == nil` 且 `!header.isInDyldCache`，查找 `(__TEXT, __chain_fixups)` 并用 `ptr.advanced(by: section.offset)`（或 `UnsafeRawPointer(bitPattern: section.address + vmaddrSlide)`，对齐 `MachOImage` 既有 section 读法）构造 `DyldChainedFixups`。
 
-### 2. `MachOKit`：泛化 `highHalfCanonicalMask`
+### 2. `MachOKit` 与 `MachOKitExtensions`：泛化 `highHalfCanonicalMask`
 
 ```swift
 // MachOKit/Sources/MachOKit/Protocol/MachORepresentable.swift
+// & MachOKitExtensions/Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift
 private var highHalfCanonicalMask: UInt64? {
     guard is64Bit else { return nil }
     var minimumHighAddress: UInt64?
-    for segment in segments64 where segment.layout.vmaddr >= 0xFFFF_0000_0000_0000 {
-        minimumHighAddress = min(minimumHighAddress ?? segment.layout.vmaddr, segment.layout.vmaddr)
+    for segment in segments64 {
+        let vmaddr = segment.unsignedVirtualMemoryAddress
+        guard vmaddr >= 0xFFFF_0000_0000_0000 else { continue }
+        minimumHighAddress = min(minimumHighAddress ?? vmaddr, vmaddr)
     }
     guard let minimumHighAddress else {
         return header.fileType == .fileset ? 0xFFFF_8000_0000_0000 : nil
     }
-    // Derive canonical prefix from the lowest high-half segment address:
-    //   macOS kernel  (0xFFFF_FE00_... -> T1SZ=17 when min >= 0xFFFF_8000_..., preserve 17-bit / 25-bit behavior)
-    //   T1SZ=22       (0xFFFF_FC00_0000_0000 -> leadingOnes = 22 -> 0xFFFF_FC00_0000_0000)
-    //   iOS kernel    (0xFFFF_FF80_0000_0000 -> leadingOnes = 25 -> 0xFFFF_FF80_0000_0000)
-    let leadingOnes = (~minimumHighAddress).leadingZeroBitCount
-    let clampedLeadingOnes = min(max(leadingOnes, 17), 25)
-    return ~UInt64(0) << (64 - clampedLeadingOnes)
+    let leadingOneBitCount = (~minimumHighAddress).leadingZeroBitCount
+    if leadingOneBitCount >= 25 {
+        return 0xFFFF_FF80_0000_0000
+    }
+    if leadingOneBitCount == 23 {
+        return 0xFFFF_8000_0000_0000
+    }
+    let prefixBitCount = max(leadingOneBitCount, 16)
+    return ~UInt64(0) << (64 - prefixBitCount)
 }
 ```
 
 边界核对：
-- `0xFFFF_8000_0000_0000`：`leadingOnes = 17` → `0xFFFF_8000_0000_0000`（原行为不变）
-- `0xFFFF_FC00_0000_0000`：`leadingOnes = 22` → `0xFFFF_FC00_0000_0000`（新增覆盖）
-- `0xFFFF_FE00_0700_4000`（macOS kernelcache）：`leadingOnes = 23` → 需确认 macOS 内核带 PAC 的有效指针位是否可能低于 bit 41（macOS `T1SZ_BOOT = 17`，内核实际虚拟地址在 `0xFFFF_FE00...` 但 `vm_map` 区间低至 `0xFFFF_8000...`）；若实测 macOS kernelcache 某指针合法位于 `0xFFFF_8000...` 而所有段高于 `0xFFFF_FE00...`，`header.fileType == .fileset` 或已知 `T1SZ=17` 布局下保留 17-bit，仅对 `0xFFFF_FC00...`（`22` 位）与 `0xFFFF_FF80...`（`25` 位）精确匹配或以段内最小非零位对齐。实现时以 `MachOKit` 既有 `FilesetMachOTests` 全绿 + 22-bit 合成用例双重锁定。
+- `>= 0xFFFF_FF80_0000_0000`（含 iOS 内核 `0xFFFF_FFF0_...` 与 x86_64 内核）：`leadingOneBitCount >= 25` → `0xFFFF_FF80_0000_0000`（25-bit）；
+- `0xFFFF_FE00_0000_0000 ..< 0xFFFF_FF00_0000_0000`（macOS `ARM_LARGE_MEMORY` 内核与 fileset kext，`T1SZ_BOOT == 17`）：`leadingOneBitCount == 23` → `0xFFFF_8000_0000_0000`（17-bit）；
+- `0xFFFF_FC00_0000_0000`（`T1SZ == 22`）：`leadingOneBitCount == 22` → `0xFFFF_FC00_0000_0000`（22-bit）；
+- `0xFFFF_0000_...` / `0xFFFF_FF00_...` 等其余高半区布局：`max(leadingOneBitCount, 16)` 守住 `(minimumHighAddress | mask) == minimumHighAddress` 不变式。
 
 ### 3. `MachOKitExtensions`：`MachOContext.advanceAddress(_:by:)` 跨段换算
 
@@ -209,35 +221,44 @@ private var highHalfCanonicalMask: UInt64? {
 // MachOKitExtensions/Sources/Core/MachOKitExtensions/Cached/SegmentFileMapping.swift
 internal struct SegmentFileMapping: Sendable {
     let virtualAddressStart: UInt64
-    let virtualAddressEnd: UInt64
+    let virtualMemorySize: UInt64
     let fileOffsetStart: Int
     let fileOffsetEnd: Int
 }
 
 extension MachOFile {
-    /// Advances a header-relative file offset by a virtual-memory signed delta.
-    /// Fast-paths when the target stays in the same segment; translates via
-    /// virtual address when crossing a segment boundary after a BSS gap.
-    internal func advanceFileOffset(_ fileOffset: Int, byVirtualDelta delta: Int) -> Int {
+    package func advanceFileOffset(_ fileOffset: Int, byVirtualDelta delta: Int) -> Int {
         guard !isLoadedFromDyldCache, !isLoadedFromFileset else {
             return fileOffset + delta
         }
-        let mappings = cached.segmentFileMappings
-        guard let source = mappings.first(where: { fileOffset >= $0.fileOffsetStart && fileOffset < $0.fileOffsetEnd }) else {
-            return fileOffset + delta
-        }
         let directTarget = fileOffset &+ delta
+        let mappings = cached.segmentFileMappings
+        guard let source = mappings.first(where: {
+            fileOffset >= $0.fileOffsetStart && fileOffset < $0.fileOffsetEnd
+        }) else {
+            return directTarget
+        }
         if directTarget >= source.fileOffsetStart && directTarget < source.fileOffsetEnd {
             return directTarget
         }
         let sourceVirtualAddress = source.virtualAddressStart &+ UInt64(fileOffset - source.fileOffsetStart)
-        let targetVirtualAddress = UInt64(bitPattern: Int64(bitPattern: sourceVirtualAddress) &+ Int64(delta))
+        let targetVirtualAddress: UInt64
+        if delta >= 0 {
+            let (sum, overflow) = sourceVirtualAddress.addingReportingOverflow(UInt64(delta))
+            guard !overflow else { return directTarget }
+            targetVirtualAddress = sum
+        } else {
+            let (difference, overflow) = sourceVirtualAddress.subtractingReportingOverflow(UInt64(delta.magnitude))
+            guard !overflow else { return directTarget }
+            targetVirtualAddress = difference
+        }
         guard let target = mappings.first(where: {
-            targetVirtualAddress >= $0.virtualAddressStart && targetVirtualAddress < $0.virtualAddressEnd
+            targetVirtualAddress >= $0.virtualAddressStart
+                && (targetVirtualAddress - $0.virtualAddressStart) < $0.virtualMemorySize
         }) else {
             return directTarget
         }
-        let offsetInTarget = targetVirtualAddress &- target.virtualAddressStart
+        let offsetInTarget = targetVirtualAddress - target.virtualAddressStart
         guard offsetInTarget < UInt64(target.fileOffsetEnd - target.fileOffsetStart) else {
             return directTarget
         }
