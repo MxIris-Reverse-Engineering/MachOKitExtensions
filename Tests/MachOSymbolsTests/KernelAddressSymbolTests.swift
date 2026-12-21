@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import MachOKit
 import MachOKitExtensions
-@_spi(Internals) import MachOSymbols
+@_spi(Internals) @testable import MachOSymbols
 
 @Suite("KernelAddressSymbolTests")
 struct KernelAddressSymbolTests {
