@@ -179,9 +179,10 @@ let package = Package(
                 // exporting nothing, where 0.53.0 through 0.54.100 trapped.
                 // 0.55.102 hands over the bytes it mapped a file into
                 // (`fileBytes`, SPI Support), which every MachOReading read of
-                // a `MachOFile` goes through. MachOObjCSection and
-                // MachOSwiftSection require it as well.
-                from: "0.55.102"
+                // a `MachOFile` goes through. 0.55.104 adds MH_FILESET child
+                // MachOFile support, high-half kernel address handling, and
+                // segment-fileoff chained fixups.
+                from: "0.55.104"
             )
         ),
         .package(

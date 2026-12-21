@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - Kernelcache 解析与无 RTTI C++ 类恢复</title>
+<title>0009 - Kernelcache 解析与无 RTTI C++ 类恢复</title>
 <style id="proposal-page-style">
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
@@ -177,13 +177,13 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
-  <h1><span class="proposal-number">Draft</span> Kernelcache 解析与无 RTTI C++ 类恢复</h1>
+  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">0009</span></p>
+  <h1><span class="proposal-number">0009</span> Kernelcache 解析与无 RTTI C++ 类恢复</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
-    <div><dt>最后更新</dt><dd>2026-12-21</dd></div>
+    <div><dt>状态</dt><dd><span class="status status-implemented">Implemented</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-22</dd></div>
     <div><dt>项目类型</dt><dd>库（跨三仓：MachOKit、MachOKitExtensions、MachOKernelCache）</dd></div>
-    <div><dt>原文</dt><dd><code>draft-kernelcache-and-non-rtti-cplusplus-classes.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0009-kernelcache-and-non-rtti-cplusplus-classes.md</code></dd></div>
   </dl>
 </header>
 
@@ -213,9 +213,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>审批与范围</h2>
   <div class="callout">
-    <p class="callout-title">实现进度（In Progress）</p>
+    <p class="callout-title">实现状态（Implemented）</p>
     <ol>
-      <li>三仓核心功能、检查点 C1–C3 验收与多轮独立代码审查修复已完成，待终审归零后进入收尾流程。</li>
+      <li>已落地编号 0009，随 <code>MachOKit</code> 0.55.104 与 <code>MachOKitExtensions</code> 3.9.0 正式发布。</li>
     </ol>
   </div>
   <div class="callout callout-note">
@@ -653,7 +653,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>7 条，最近一条：2026-12-21 Accepted</summary>
+    <summary>8 条，最近一条：2026-12-22 Implemented</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -666,6 +666,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-21</td><td>独立方案对比</td><td>差异 6 处：查证吸收 5 处，转小实验 2 处，转用户取舍 4 处。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>定案 4 项取舍</td><td>落盘缓存 <code>mmap</code>；3.x 纯增量兼容；保留业务类与 <code>Foo::MetaClass</code>；第一阶段聚焦现代 <code>MH_FILESET</code> 与 chained fixups 独立内核/kext。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>Accepted</td><td>用户批准提案并授权创建私有仓库 <code>MxIris-Reverse-Engineering/MachOKernelCache</code>，确认当前会话逐步实现并启用带验收。</td></tr>
+          <tr><td class="numeric">2026-12-22</td><td>Implemented</td><td>落地编号 0009，随 <code>MachOKit</code> 0.55.104 与 <code>MachOKitExtensions</code> 3.9.0 发布；5 份配套实现说明已同批更新。</td></tr>
         </tbody>
       </table>
       </div>

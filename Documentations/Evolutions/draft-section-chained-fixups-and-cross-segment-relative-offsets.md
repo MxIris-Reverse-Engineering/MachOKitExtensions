@@ -5,7 +5,7 @@
 - **创建日期**: 2026-12-21
 - **最后更新**: 2026-12-21
 - **所属愿景**: 无
-- **关联提案**: [draft-kernelcache-and-non-rtti-cplusplus-classes](draft-kernelcache-and-non-rtti-cplusplus-classes.md)（前置基线：高位内核地址、按段 `fileoff` 解析 chained fixups 与 `seg_info_offset == 0` 跳过）
+- **关联提案**: [0009](0009-kernelcache-and-non-rtti-cplusplus-classes.md)（前置基线：高位内核地址、按段 `fileoff` 解析 chained fixups 与 `seg_info_offset == 0` 跳过）
 - **实现分支 / PR**: `feature/section-chained-fixups-and-cross-segment-relative-offsets`（跨 `MachOKit` 与 `MachOKitExtensions`，叠在各自 `feature/kernelcache-and-non-rtti-cplusplus-classes` 之上）
 - **配套文档**: 待定 —— 落地时评估同步 `Documentations/Internal/ReadingContextAbstraction.md`
 - **网页版**: `draft-section-chained-fixups-and-cross-segment-relative-offsets.html`

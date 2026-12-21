@@ -1,14 +1,14 @@
-# Draft - Kernelcache 解析与无 RTTI C++ 类恢复（跨仓：MachOKit、MachOKitExtensions、MachOKernelCache）
+# 0009 - Kernelcache 解析与无 RTTI C++ 类恢复（跨仓：MachOKit、MachOKitExtensions、MachOKernelCache）
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-12-21
-- **最后更新**: 2026-12-21
+- **最后更新**: 2026-12-22
 - **所属愿景**: 无
 - **关联提案**: [0004-split-symbol-language](0004-split-symbol-language.md)、[0006-cplusplus-class-hierarchy](0006-cplusplus-class-hierarchy.md)
 - **实现分支 / PR**: `feature/kernelcache-and-non-rtti-cplusplus-classes`（跨 `MachOKit`、`MachOKitExtensions` 与新建私有仓库 `MachOKernelCache`）
 - **配套文档**: [CPlusPlusClasses.md](../Internal/CPlusPlusClasses.md)、[MachOAddressResolution.md](../Internal/MachOAddressResolution.md)、[ARM64InstructionDecoding.md](../Internal/ARM64InstructionDecoding.md)、[SharedCache.md](../Internal/SharedCache.md)、[SymbolIndex.md](../Internal/SymbolIndex.md)（与本次改动同批更新）
-- **网页版**: `draft-kernelcache-and-non-rtti-cplusplus-classes.html`
+- **网页版**: `0009-kernelcache-and-non-rtti-cplusplus-classes.html`
 
 ## 摘要
 
@@ -592,3 +592,4 @@ C3. **检查点：三仓端到端实机普查验收** —— 依赖：步骤 6�
 | 2026-12-21 | 独立方案对比 | 差异 6 处：查证吸收 5 处（动态查 `getMetaClass()` 槽位、分离 `__TEXT_EXEC` 可执行段、同步修 `MachORepresentableWithCache+.swift` 与 `SymbolSweep`、追踪 `str [x0]` 恢复 `metaVtable`、按页区间解码百万级 fixups），转小实验验证 2 处（`__mod_init_func` 覆盖率与独立 `.kext` 重定位格式），转用户取舍 4 处。 |
 | 2026-12-21 | 定案 4 项 API 与范围取舍 | 压缩载荷落盘缓存后 `mmap`（否决改造 `MachOKit` 支持内存 `Data`）；`CPlusPlusClass` 走 3.x 纯增量兼容（否决 4.0.0 改 `typeInfoOffset: Int?`）；注入 `CPlusPlusClassIndexStore` 时保留业务类与 `Foo::MetaClass`；第一阶段聚焦现代 `MH_FILESET`、IMG4/IM4P 与带 chained fixups 的独立内核/kext（经典 reloc 独立 kext 与 iOS 12–15 旧格式进后续项）。 |
 | 2026-12-21 | Accepted | 用户批准提案并授权创建私有仓库 `MxIris-Reverse-Engineering/MachOKernelCache`，确认在当前会话逐步实现并启用带验收。 |
+| 2026-12-22 | Implemented | 落地编号 0009，随 `MachOKit` 0.55.104 与 `MachOKitExtensions` 3.9.0 发布；5 份配套实现说明已同批更新，无需新建独立使用指南，项目未设术语表且无跨项目新术语需登记。 |
