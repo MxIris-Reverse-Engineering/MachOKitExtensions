@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Draft - Kernelcache 解析与无 RTTI C++ 类恢复</title>
+<style id="proposal-page-style">
+/* Evolution proposal page, shared style (style A, "Apple documentation").
+   The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
+   previews run sandboxed and read only the previewed file, so each page carries a copy in
+   <style id="proposal-page-style">, written by sync_proposal_styles.py (evolution skill).
+   Edit ProposalPage.css, then run the script; never edit the copy inside a page.
+   Page-specific rules go in a separate <style> block in the page, never here. */
+:root {
+  --background: #ffffff; --foreground: #1d1d1f; --secondary: #6e6e73; --separator: #d2d2d7;
+  --panel: #f5f5f7; --code-background: #f2f2f4; --accent: #0071e3;
+  --added: #1f8a4c; --added-fill: #e3f5ea;
+  --changed: #b26a00; --changed-fill: #fdf0db;
+  --removed: #c62828; --removed-fill: #fbe4e4;
+  --moved: #0066cc; --moved-fill: #e5f0fc;
+  --kept: #6e6e73; --kept-fill: #ececef;
+  --token-keyword: #ad3da4; --token-type: #3900a0; --token-string: #c41a16; --token-number: #1c00cf;
+  --token-comment: #707f8c; --token-macro: #643820;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e; --foreground: #f2f2f7; --secondary: #a1a1a6; --separator: #3a3a3c;
+    --panel: #2c2c2e; --code-background: #2a2a2d; --accent: #4ea1ff;
+    --added: #4cd281; --added-fill: #183826;
+    --changed: #ffb340; --changed-fill: #3d2c10;
+    --removed: #ff6b6b; --removed-fill: #3d1a1a;
+    --moved: #5aa9ff; --moved-fill: #142b45;
+    --kept: #b0b0b5; --kept-fill: #333336;
+    --token-keyword: #fc5fa3; --token-type: #d0a8ff; --token-string: #fc6a5d; --token-number: #d0bf69;
+    --token-comment: #7f8c98; --token-macro: #fd8f3f;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--background); color: var(--foreground);
+  font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 72px; }
+.svg-definitions { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Header */
+.eyebrow { margin: 0 0 6px; font-size: 13px; color: var(--secondary); }
+.crumb + .crumb::before { content: " / "; }
+h1 { font-size: 28px; line-height: 1.3; letter-spacing: -0.01em; margin: 0 0 12px; }
+h1 code { font-size: 0.8em; }
+.proposal-number { color: var(--secondary); margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; font-size: 13px; color: var(--secondary); }
+.meta div { display: flex; gap: 6px; align-items: baseline; }
+.meta dd { margin: 0; color: var(--foreground); }
+.meta dd code { font-size: 12px; }
+.status { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.status-accepted { color: var(--moved); background: var(--moved-fill); }
+.status-in-progress { color: var(--changed); background: var(--changed-fill); }
+.status-implemented { color: var(--added); background: var(--added-fill); }
+.status-rejected, .status-withdrawn { color: var(--removed); background: var(--removed-fill); }
+
+/* Table of contents */
+.toc { margin: 22px 0 8px; padding: 8px 10px; background: var(--panel); border-radius: 12px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.toc li { margin: 0; }
+.toc a { display: inline-block; padding: 3px 11px; border-radius: 999px; color: var(--accent); text-decoration: none; font-size: 14px; }
+.toc a:hover { background: var(--background); }
+
+/* Text */
+section { scroll-margin-top: 16px; }
+h2 { font-size: 21px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--separator); }
+h3 { font-size: 16px; margin: 22px 0 8px; }
+h4 { font-size: 15px; margin: 18px 0 6px; }
+p { margin: 10px 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 22px; }
+li { margin: 4px 0; }
+blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--separator); color: var(--secondary); }
+hr { border: none; border-top: 1px solid var(--separator); margin: 24px 0; }
+
+/* Code */
+code { font: 0.86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; background: var(--code-background); padding: 1px 5px; border-radius: 5px; }
+pre { background: var(--code-background); border-radius: 10px; padding: 14px 16px; overflow-x: auto; -webkit-overflow-scrolling: touch; font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+pre code { font: inherit; background: none; padding: 0; border-radius: 0; }
+.token-keyword { color: var(--token-keyword); font-weight: 600; }
+.token-type { color: var(--token-type); }
+.token-string { color: var(--token-string); }
+.token-number { color: var(--token-number); }
+.token-comment { color: var(--token-comment); }
+.token-macro { color: var(--token-macro); }
+
+/* Callouts */
+.callout { background: var(--panel); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; margin: 14px 0; }
+.callout-note { border-left-color: var(--secondary); }
+.callout-warning { border-left-color: var(--changed); }
+.callout-title { margin: 0 0 6px; font-weight: 600; }
+.callout > :last-child { margin-bottom: 0; }
+.callout ol, .callout ul { margin: 6px 0 0; }
+
+/* Diagrams */
+.legend { list-style: none; padding: 0; margin: 8px 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--secondary); }
+.legend li { margin: 0; }
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; vertical-align: -2px; margin-right: 6px; }
+.swatch-added { background: var(--added-fill); border-color: var(--added); }
+.swatch-changed { background: var(--changed-fill); border-color: var(--changed); }
+.swatch-removed { background: var(--removed-fill); border-color: var(--removed); border-style: dashed; }
+.swatch-moved { background: var(--moved-fill); border-color: var(--moved); }
+.swatch-kept { background: var(--kept-fill); border-color: var(--kept); }
+.figure { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.figure-narrow svg { min-width: 0; max-width: 640px; margin: 0 auto; }
+.figure-caption { font-size: 13px; color: var(--secondary); margin-top: 8px; }
+svg text { font: 12px ui-monospace, "SF Mono", Menlo, monospace; fill: var(--foreground); }
+svg .group-label { font-size: 13px; font-weight: 700; }
+svg .caption { font-size: 10.5px; fill: var(--secondary); }
+svg .strike { text-decoration: line-through; }
+svg .group { fill: none; stroke: var(--separator); stroke-width: 1.5; stroke-dasharray: 5 4; }
+svg .box-added { fill: var(--added-fill); stroke: var(--added); stroke-width: 1.5; }
+svg .box-changed { fill: var(--changed-fill); stroke: var(--changed); stroke-width: 1.5; }
+svg .box-removed { fill: var(--removed-fill); stroke: var(--removed); stroke-width: 1.5; stroke-dasharray: 4 3; }
+svg .box-moved { fill: var(--moved-fill); stroke: var(--moved); stroke-width: 1.5; }
+svg .box-kept { fill: var(--kept-fill); stroke: var(--kept); stroke-width: 1.2; }
+svg .arrow { fill: none; stroke: var(--secondary); stroke-width: 1.4; marker-end: url(#arrowhead); }
+svg .arrow-weak { stroke-dasharray: 4 3; }
+svg .arrow-removed { stroke: var(--removed); stroke-dasharray: 4 3; }
+svg .arrowhead { fill: var(--secondary); }
+
+/* Hierarchy trees: nested ul/li drawn with connector lines; never a text tree in a pre */
+.tree { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--separator); border-radius: 12px; padding: 10px 14px; margin: 12px 0;
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+.tree ul { list-style: none; margin: 0; padding: 0; }
+.tree li { position: relative; margin: 0; padding: 3px 0; }
+.tree li li { padding-left: 24px; }
+.tree li li::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; border-left: 1px solid var(--kept); }
+.tree li li:last-child::before { bottom: auto; height: 15px; }
+.tree li li::after { content: ""; position: absolute; left: 8px; top: 15px; width: 12px; border-top: 1px solid var(--kept); }
+.tree .node { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 6px; border: 1.2px solid var(--kept); background: var(--kept-fill); }
+.tree .node-added { border: 1.5px solid var(--added); background: var(--added-fill); }
+.tree .node-changed { border: 1.5px solid var(--changed); background: var(--changed-fill); }
+.tree .node-removed { border: 1.5px dashed var(--removed); background: var(--removed-fill); text-decoration: line-through; }
+.tree .node-moved { border: 1.5px solid var(--moved); background: var(--moved-fill); }
+.tree .type { color: var(--secondary); }
+.tree .note { margin-left: 10px; font-size: 11.5px; color: var(--secondary); overflow-wrap: anywhere; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { border: 1px solid var(--separator); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); font-weight: 600; }
+.numeric { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tag { display: inline-block; white-space: nowrap; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--kept); background: var(--kept-fill); }
+.tag-added { color: var(--added); background: var(--added-fill); }
+.tag-changed { color: var(--changed); background: var(--changed-fill); }
+.tag-removed { color: var(--removed); background: var(--removed-fill); }
+.tag-moved { color: var(--moved); background: var(--moved-fill); }
+
+/* Collapsible sections */
+details { border: 1px solid var(--separator); border-radius: 12px; margin: 12px 0; overflow: hidden; }
+summary { cursor: pointer; list-style: none; padding: 11px 16px; font-weight: 600; background: var(--panel); }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "›"; display: inline-block; width: 1em; color: var(--secondary); -webkit-transition: -webkit-transform 0.15s; transition: transform 0.15s; }
+details[open] > summary::before { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+details[open] > summary { border-bottom: 1px solid var(--separator); }
+.details-body { padding: 4px 16px 12px; }
+
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 56px; }
+  h1 { font-size: 23px; }
+}
+</style>
+</head>
+<body>
+<svg class="svg-definitions" aria-hidden="true" focusable="false">
+  <defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+</svg>
+<div class="page">
+
+<header class="doc-header">
+  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
+  <h1><span class="proposal-number">Draft</span> Kernelcache 解析与无 RTTI C++ 类恢复</h1>
+  <dl class="meta">
+    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-21</dd></div>
+    <div><dt>项目类型</dt><dd>库（跨三仓：MachOKit、MachOKitExtensions、MachOKernelCache）</dd></div>
+    <div><dt>原文</dt><dd><code>draft-kernelcache-and-non-rtti-cplusplus-classes.md</code></dd></div>
+  </dl>
+</header>
+
+<nav class="toc" aria-label="目录">
+  <ol>
+    <li><a href="#summary">摘要</a></li>
+    <li><a href="#decide">审批与范围</a></li>
+    <li><a href="#architecture">架构图</a></li>
+    <li><a href="#map">改动地图</a></li>
+    <li><a href="#design">详细设计</a></li>
+    <li><a href="#research">前期调研</a></li>
+    <li><a href="#impact">影响</a></li>
+    <li><a href="#steps">落地步骤</a></li>
+    <li><a href="#results">实测结果</a></li>
+    <li><a href="#follow-ups">后续项</a></li>
+    <li><a href="#log">决策日志</a></li>
+  </ol>
+</nav>
+
+<main class="content">
+
+<section id="summary">
+  <h2>摘要</h2>
+  <p>打通现代 Apple kernelcache（<code>MH_FILESET</code>、IMG4/IM4P 压缩容器及带 chained fixups 的独立内核/kext）的读取、符号解析与无 RTTI（Run-Time Type Information，运行时类型信息）C++ 类/虚表恢复。底层纯 Mach-O 能力落在 <code>MachOKit</code>，通用高位内核地址适配与类提供者扩展点落在 <code>MachOKitExtensions</code>，容器解包、多镜像容器与 IOKit <code>OSMetaClass</code> / 内核虚表恢复收口在新建私有库 <code>MachOKernelCache</code>，供 <code>RuntimeViewer</code> 与未来的 <code>Machina</code> 直接消费。</p>
+</section>
+
+<section id="decide">
+  <h2>审批与范围</h2>
+  <div class="callout">
+    <p class="callout-title">待批准进入实现（Accepted）</p>
+    <ol>
+      <li>确认三仓职责边界、公开 API 签名与带验收的 8 步落地计划后，将提案置为 <code>Accepted</code> 并开始跨仓实现。</li>
+    </ol>
+  </div>
+  <div class="callout callout-note">
+    <p class="callout-title">明确不做（非目标）</p>
+    <ul>
+      <li>不处理 DriverKit Cache（由另一工作线负责）；本次不改 <code>RuntimeViewer</code> 与 <code>Machina</code>。</li>
+      <li>第一阶段不兼容 iOS 12–15 历史格式（<code>__thread_starts</code>、<code>__PRELINK_INFO</code>）与传统 <code>extreloff</code>/<code>locreloff</code> 独立 <code>.kext</code>。</li>
+      <li>不改造 <code>MachOKit</code> 为 <code>Data</code>-backed 内存 <code>MachOFile</code>，不依赖冻结模块 <code>MachOCodeReferences</code> / <code>MachODisassembly</code> 或 <code>swift-capstone</code>。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>架构图</h2>
+  <ul class="legend">
+    <li><i class="swatch swatch-added"></i>新增</li>
+    <li><i class="swatch swatch-changed"></i>修改</li>
+    <li><i class="swatch swatch-kept"></i>不变 / 冻结</li>
+  </ul>
+
+  <h3>三仓与模块分层</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 500" role="img" aria-label="Three-repository module architecture">
+    <!-- Repo 3: MachOKernelCache -->
+    <rect class="group" x="15" y="12" width="970" height="122" rx="10"/>
+    <text class="group-label" x="28" y="33">MachOKernelCache (new private Swift Package, Apple platforms only)</text>
+    <rect class="box-added" x="30" y="46" width="220" height="72" rx="6"/>
+    <text x="42" y="66">Container/</text>
+    <text class="caption" x="42" y="84">ASN1DERReader, IMG4Parser</text>
+    <text class="caption" x="42" y="100">LZFSE / LZSS, KernelCacheContainer</text>
+
+    <rect class="box-added" x="268" y="46" width="205" height="72" rx="6"/>
+    <text x="280" y="66">Model/</text>
+    <text class="caption" x="280" y="84">KernelCache, KernelCacheEntry</text>
+    <text class="caption" x="280" y="100">fileset / standalone / kext</text>
+
+    <rect class="box-added" x="491" y="46" width="248" height="72" rx="6"/>
+    <text x="503" y="66">Analysis/</text>
+    <text class="caption" x="503" y="84">ARM64MiniEmulator, OSMetaClassScanner</text>
+    <text class="caption" x="503" y="100">KernelVirtualTableScanner, IOKitClassIndexStore</text>
+
+    <rect class="box-added" x="757" y="46" width="212" height="72" rx="6"/>
+    <text x="769" y="66">Integration/</text>
+    <text class="caption" x="769" y="84">CPlusPlusClassStoreBridge</text>
+    <text class="caption" x="769" y="100">AutoRegister.c (constructor)</text>
+
+    <!-- Repo 2: MachOKitExtensions -->
+    <rect class="group" x="15" y="168" width="970" height="156" rx="10"/>
+    <text class="group-label" x="28" y="189">MachOKitExtensions (Apple platforms, 3.x additive)</text>
+    <rect class="box-changed" x="30" y="202" width="220" height="54" rx="6"/>
+    <text x="42" y="221">Core &amp; MachOCaches</text>
+    <text class="caption" x="42" y="239">filesetImage ID, SharedCacheKey, rebase</text>
+
+    <rect class="box-changed" x="268" y="202" width="205" height="54" rx="6"/>
+    <text x="280" y="221">MachOSymbols</text>
+    <text class="caption" x="280" y="239">UInt64 bit-63 converter &amp; sweep</text>
+
+    <rect class="box-changed" x="491" y="202" width="248" height="54" rx="6"/>
+    <text x="503" y="221">Analysis (active)</text>
+    <text class="caption" x="503" y="239">+FilesetImageLocator, +A64 ops, EXEC segs</text>
+
+    <rect class="box-added" x="757" y="202" width="212" height="54" rx="6"/>
+    <text x="769" y="221">CPlusPlusSymbols</text>
+    <text class="caption" x="769" y="239">+ClassProviderRegistry, +metadataKind</text>
+
+    <rect class="box-kept" x="30" y="268" width="443" height="42" rx="6"/>
+    <text x="42" y="293">MachOCodeReferences &amp; MachODisassembly (frozen, untouched)</text>
+
+    <rect class="box-changed" x="491" y="268" width="478" height="42" rx="6"/>
+    <text x="503" y="293">ImagePointerSlots &amp; BaseClassLocator (fileset paged fixups + cross-kext)</text>
+
+    <!-- Repo 1: MachOKit -->
+    <rect class="group" x="15" y="358" width="970" height="128" rx="10"/>
+    <text class="group-label" x="28" y="379">MachOKit (pure Mach-O, Apple + Linux)</text>
+    <rect class="box-changed" x="30" y="392" width="295" height="78" rx="6"/>
+    <text x="42" y="413">High-Half Kernel Addresses</text>
+    <text class="caption" x="42" y="431">FilesetEntryCommand.unsigned*</text>
+    <text class="caption" x="42" y="447">Section+Data, kernel-safe stripPointerTags</text>
+
+    <rect class="box-added" x="348" y="392" width="305" height="78" rx="6"/>
+    <text x="360" y="413">MachOFile + Fileset Sub-Images</text>
+    <text class="caption" x="360" y="431">headerStartOffsetInFileset + parent fileset</text>
+    <text class="caption" x="360" y="447">MachOFile+Fileset (entries / child MachOFile)</text>
+
+    <rect class="box-changed" x="676" y="392" width="293" height="78" rx="6"/>
+    <text x="688" y="413">DyldChainedFixups (Paged Range)</text>
+    <text class="caption" x="688" y="431">pointers(inFileRange:in:) paged walker</text>
+    <text class="caption" x="688" y="447">child rebase delegation &amp; cacheLevel</text>
+
+    <!-- Dependency arrows -->
+    <path class="arrow" d="M 370 118 L 370 166"/>
+    <path class="arrow" d="M 615 118 L 615 200"/>
+    <path class="arrow" d="M 863 118 L 863 200"/>
+    <path class="arrow" d="M 200 324 L 200 356"/>
+    <path class="arrow" d="M 500 324 L 500 356"/>
+    <path class="arrow" d="M 820 324 L 820 356"/>
+  </svg>
+  </div>
+  <p class="figure-caption">图 1：三仓职责与依赖边界。<code>MachOKit</code> 仅做跨平台纯 Mach-O 底层，<code>MachOKitExtensions</code> 做通用设施与扩展点，<code>MachOKernelCache</code> 收口内核容器与 IOKit 恢复。</p>
+
+  <h3>Kernelcache 加载与类恢复数据流</h3>
+  <div class="figure">
+  <svg viewBox="0 0 1000 330" role="img" aria-label="Kernelcache loading and class recovery data flow">
+    <rect class="box-kept" x="20" y="24" width="210" height="58" rx="6"/>
+    <text x="32" y="46">Input Kernelcache</text>
+    <text class="caption" x="32" y="64">IMG4 / IM4P / raw MH_FILESET</text>
+
+    <rect class="box-added" x="265" y="24" width="245" height="58" rx="6"/>
+    <text x="277" y="46">KernelCacheContainer</text>
+    <text class="caption" x="277" y="64">ASN.1 + LZFSE/LZSS -> cached mmap</text>
+
+    <rect class="box-added" x="545" y="24" width="200" height="58" rx="6"/>
+    <text x="557" y="46">KernelCache</text>
+    <text class="caption" x="557" y="64">outer MachOFile + lazy entries</text>
+
+    <rect class="box-changed" x="780" y="24" width="200" height="58" rx="6"/>
+    <text x="792" y="46">Child MachOFile</text>
+    <text class="caption" x="792" y="64">headerInFileset + outer fixups</text>
+
+    <path class="arrow" d="M 230 53 L 263 53"/>
+    <path class="arrow" d="M 510 53 L 543 53"/>
+    <path class="arrow" d="M 745 53 L 778 53"/>
+
+    <!-- Analysis stages -->
+    <rect class="group" x="20" y="114" width="960" height="198" rx="10"/>
+    <text class="group-label" x="34" y="136">Class &amp; Virtual Table Recovery Pipeline</text>
+
+    <rect class="box-added" x="38" y="152" width="280" height="68" rx="6"/>
+    <text x="50" y="173">1. OSMetaClassScanner</text>
+    <text class="caption" x="50" y="191">A64 tracker + stub resolver -></text>
+    <text class="caption" x="50" y="207">name, super, instanceSize, metaVtable</text>
+
+    <rect class="box-added" x="358" y="152" width="284" height="68" rx="6"/>
+    <text x="370" y="173">2. KernelVirtualTableScanner</text>
+    <text class="caption" x="370" y="191">dynamic getMetaClass slot -> primary vtab</text>
+    <text class="caption" x="370" y="207">+ remaining __ZTV non-OSObject classes</text>
+
+    <rect class="box-changed" x="682" y="152" width="280" height="68" rx="6"/>
+    <text x="694" y="173">3. VirtualFunctionNaming</text>
+    <text class="caption" x="694" y="191">FilesetImageLocator cross-kext bases</text>
+    <text class="caption" x="694" y="207">overrides / inherited slot naming</text>
+
+    <rect class="box-added" x="150" y="246" width="300" height="48" rx="6"/>
+    <text x="162" y="266">IOKitClassIndexStore (strong-typed)</text>
+    <text class="caption" x="162" y="283">IOKitClass, bundleID, instanceSize, metaVtab</text>
+
+    <rect class="box-changed" x="550" y="246" width="330" height="48" rx="6"/>
+    <text x="562" y="266">CPlusPlusClassIndexStore (unified)</text>
+    <text class="caption" x="562" y="283">via CPlusPlusClassProviderRegistry (3.x)</text>
+
+    <path class="arrow" d="M 880 82 L 880 100 L 178 100 L 178 150"/>
+    <path class="arrow" d="M 318 186 L 356 186"/>
+    <path class="arrow" d="M 642 186 L 680 186"/>
+    <path class="arrow" d="M 500 220 L 300 244"/>
+    <path class="arrow" d="M 822 220 L 715 244"/>
+  </svg>
+  </div>
+  <p class="figure-caption">图 2：从压缩 kernelcache 到强类型 <code>IOKitClass</code> 与统一 <code>CPlusPlusClassIndexStore</code> 的处理链路。</p>
+</section>
+
+<section id="map">
+  <h2>改动地图</h2>
+
+  <h3>MachOKit（分支 <code>next</code>）</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Sources/MachOKit/LoadCommand/FilesetEntryCommand.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>unsignedVirtualMemoryAddress</code>、<code>unsignedFileOffset</code></td><td>避免高半区 <code>vmaddr</code> 经 <code>numericCast</code> trap</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/MachOKit/LoadCommand/Model/Section+Data.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>data(in: MachOFile)</code> 改用无符号地址与区间</td><td>避免高半区内核 section 返回 <code>nil</code></td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/MachOKit/Protocol/MachORepresentable.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>stripPointerTags(of:)</code> 保护高半区内核地址不被用户态掩码清零</td><td>修复内核地址 <code>fileOffset(of:)</code> 错配</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/MachOKit/MachOFile.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>headerStartOffsetInFileset</code>、<code>isLoadedFromFileset</code>、<code>fileset</code> 及构造器；子镜像 rebase 委派父 fileset</td><td>匹配 fileset 子镜像头在子偏移、段/符号相对外层 0 的布局</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/MachOKit/MachOFile+Fileset.swift</code></td><td><span class="tag tag-added">新增</span></td><td>新增 <code>filesetEntries</code>、<code>filesetMachOFile(for:)</code>、<code>filesetMachOFiles()</code></td><td>提供标准 fileset 遍历入口</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/MachOKit/MachOFile+DyldChainedFixups.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>pointers(inFileRange:in:)</code> 按页区间解码</td><td>避免全量遍历 105 万+ 外层指针</td><td class="numeric">2</td></tr>
+      <tr><td><code>Sources/MachOKit/Model/DyldChain/DyldChainedFixupPointerContent.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>DyldChainedPtr64KernelCacheRebase</code> 暴露 <code>cacheLevel</code></td><td>补全 kernel cache 指针字段</td><td class="numeric">2</td></tr>
+      <tr><td><code>Tests/MachOKitTests/FilesetMachOTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>合成 <code>MH_FILESET</code>（高半区段、2 子镜像、kernel chained fixups）单测</td><td>锁死高位地址、子镜像偏移与区间 fixups</td><td class="numeric">1, 2</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>MachOKitExtensions（分支 <code>main</code>）</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Sources/Core/MachOKitExtensions/MachORepresentableWithCache.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>MachOTargetIdentifier</code> 新增 <code>.filesetImage</code>；<code>address(forOffset:)</code> 经段表换算高半区与 fileset 地址</td><td>防 345 个子镜像撞缓存键，修复 <code>text64.virtualMemoryAddress</code> trap 与非连续段错位</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>同步保护内核高半区 <code>vmaddrMask</code></td><td>消除重复掩码截断</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Images/MachOCaches/SharedCacheKey.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>hash(into:)</code> 新增 <code>.filesetImage</code> 分支</td><td>保持 <code>SharedCache</code> 低碰撞哈希</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Core/MachOKitExtensions/MachOFile+.swift</code> &amp; <code>MachOCached+ChainedFixups.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>fileset 子镜像 <code>resolveRebase(fileOffset:)</code> 按页查父 fileset</td><td>防止触发百万级全局字典分配</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Symbols/MachOSymbols/SymbolValueOffsetConverter.swift</code> &amp; <code>SymbolSweep.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>用 <code>UInt64(bitPattern: Int64(value))</code> 替代 <code>value &gt;= 0</code>；修正 fileset export trie 偏移</td><td>让 40 万+ 内核符号正确归入文件偏移索引</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Analysis/MachOAddressResolution/ImageAddressSpace.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>address(forSymbolValue:)</code> 兼容 bit 63 = 1；分离可执行段 <code>executableRanges</code>（含 <code>__TEXT_EXEC</code> / <code>__KLD</code>）</td><td>内核代码段不在 <code>__TEXT</code></td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/Analysis/MachOAddressResolution/FilesetImageLocator.swift</code></td><td><span class="tag tag-added">新增</span></td><td>按 fileset 子镜像段表建二分索引，提供地址与 bundle ID 查找</td><td>支撑跨 kext 数据与代码归属</td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/Analysis/ARM64InstructionDecoding/ARM64InstructionWord.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>moveWideImmediate</code>、<code>moveRegister</code>、<code>orrImmediate</code>、64 位 <code>store</code></td><td>供 <code>MachOKernelCache</code> 零 Capstone 追踪构造器与 <code>metaVtable</code></td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/RuntimeTypeInformation/ImagePointerSlots.swift</code> &amp; <code>BaseClassLocator.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>去掉 <code>Int(exactly:)</code>，按数据段页区间解父 fileset 指针；<code>BaseClassLocator</code> 接入 <code>FilesetImageLocator</code></td><td>让虚表扫描与跨镜像补名支持 fileset</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClass.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>纯增量新增 <code>MetadataKind</code>、<code>metadataKind</code> 与 <code>instanceSize: Int?</code></td><td>3.x 零破坏承载无 RTTI 与 IOKit 元信息</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassProviderRegistry.swift</code></td><td><span class="tag tag-added">新增</span></td><td>新增线程安全注册表（带 <code>generation</code>）、<code>CPlusPlusClassProviding</code> 与 <code>CPlusPlusSupplementalClass</code></td><td>供外部库无侵入注入无 RTTI 类与虚表</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassIndexStore.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>监听 <code>generation</code> 并合并外部提供者类记录，复用 <code>ClassResolver</code> 补名</td><td>统一消费入口</td><td class="numeric">5</td></tr>
+      <tr><td><code>Tests/MachOSymbolsTests/KernelAddressSymbolTests.swift</code> &amp; <code>Tests/CPlusPlusSymbolsTests/CPlusPlusClassProviderTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>高位符号、fileset 定位与类提供者扩展点回归测试</td><td>锁死底层与扩展点契约</td><td class="numeric">3, 4, 5</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>MachOKernelCache（新建独立私有仓库）</h3>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
+    <tbody>
+      <tr><td><code>Package.swift</code></td><td><span class="tag tag-added">新增</span></td><td>Swift 6.2 + upcoming features，仅 Apple 平台，product <code>MachOKernelCache</code> + 内部 C target <code>MachOKernelCacheAutoRegistration</code></td><td>独立私有库供 <code>RuntimeViewer</code> 与 <code>Machina</code> 接入</td><td class="numeric">6</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Container/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>ASN1DERReader</code>、<code>IMG4Parser</code>、<code>LZFSEDecompressor</code>、<code>LZSSDecompressor</code>、<code>KernelCacheContainer</code>、<code>KernelCacheError</code></td><td>解包 IMG4/IM4P（含 <code>KBAG</code> 加密检测）并缓存解压后 <code>mmap</code></td><td class="numeric">6</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Model/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>KernelCache</code>、<code>KernelCacheEntry</code></td><td>统一封装 <code>MH_FILESET</code>、独立内核与独立 kext</td><td class="numeric">6</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Analysis/{ARM64MiniEmulator,OSMetaClassScanner}.swift</code></td><td><span class="tag tag-added">新增</span></td><td>定位双构造器（符号 + stripped 回退）、局部追踪还原类名/父类/<code>instanceSize</code>/<code>metaVtable</code></td><td>在无 RTTI 与 stripped 内核上还原 IOKit 继承树</td><td class="numeric">7</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Analysis/{KernelVirtualTableScanner,IOKitClass,IOKitClassIndexStore}.swift</code></td><td><span class="tag tag-added">新增</span></td><td>动态 <code>getMetaClass()</code> 反查主虚表 + 非 <code>OSObject</code> 有符号 <code>__ZTV</code> + 强类型 store</td><td>覆盖全部 8,200+ 内核虚表与强类型查询</td><td class="numeric">8</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Integration/CPlusPlusClassStoreBridge.swift</code> &amp; <code>AutoRegister.c</code></td><td><span class="tag tag-added">新增</span></td><td>实现 <code>CPlusPlusClassProviding</code>（保留业务类与 <code>Foo::MetaClass</code>）+ 自动与显式注册</td><td>零接线向 <code>CPlusPlusClassIndexStore</code> 注入内核类</td><td class="numeric">8</td></tr>
+      <tr><td><code>Tests/MachOKernelCacheTests/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>ContainerTests</code>、<code>SyntheticIOKitTests</code>、<code>SystemKernelCacheCensusTests</code></td><td>覆盖容器、合成指令与本机 macOS 27 实机普查</td><td class="numeric">6, 7, 8</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="design">
+  <h2>详细设计</h2>
+
+  <details open>
+    <summary>1. MachOKit 公开接口增补</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">extension</span> <span class="token-type">FilesetEntryCommand</span> {
+    <span class="token-keyword">public var</span> unsignedVirtualMemoryAddress: <span class="token-type">UInt64</span> { layout.vmaddr }
+    <span class="token-keyword">public var</span> unsignedFileOffset: <span class="token-type">UInt64</span> { layout.fileoff }
+}
+
+<span class="token-keyword">extension</span> <span class="token-type">MachOFile</span> {
+    <span class="token-keyword">public let</span> headerStartOffsetInFileset: <span class="token-type">Int</span>
+    <span class="token-keyword">public var</span> isLoadedFromFileset: <span class="token-type">Bool</span>
+    <span class="token-keyword">public var</span> fileset: <span class="token-type">MachOFile</span>?
+
+    <span class="token-keyword">public convenience init</span>(
+        url: <span class="token-type">URL</span>,
+        imagePath: <span class="token-type">String</span>? = <span class="token-keyword">nil</span>,
+        headerStartOffsetInFileset: <span class="token-type">Int</span>,
+        fileset: <span class="token-type">MachOFile</span>
+    ) <span class="token-keyword">throws</span>
+
+    <span class="token-keyword">public var</span> filesetEntries: [<span class="token-type">FilesetEntryCommand</span>]
+    <span class="token-keyword">public func</span> filesetMachOFile(for entry: <span class="token-type">FilesetEntryCommand</span>) <span class="token-keyword">throws</span> -&gt; <span class="token-type">MachOFile</span>
+    <span class="token-keyword">public func</span> filesetMachOFiles() <span class="token-keyword">throws</span> -&gt; [<span class="token-type">MachOFile</span>]
+}
+
+<span class="token-keyword">extension</span> <span class="token-type">MachOFile.DyldChainedFixups</span> {
+    <span class="token-keyword">public func</span> pointers(
+        inFileRange fileRange: <span class="token-type">Range</span>&lt;<span class="token-type">UInt64</span>&gt;,
+        in machO: <span class="token-type">MachOFile</span>
+    ) -&gt; [<span class="token-type">DyldChainedFixupPointer</span>]
+}</code></pre>
+      <p>偏移不变式：<code>cmdsStartOffset = headerStartOffset + headerStartOffsetInCache + headerStartOffsetInFileset + headerSize</code>；fileset 子镜像保持 <code>headerStartOffset = 0</code>，所有段/符号偏移直读全文件，rebase 委派至父 <code>fileset</code>。</p>
+    </div>
+  </details>
+
+  <details>
+    <summary>2. MachOKitExtensions 扩展点与 3.x 纯增量兼容 API</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">extension</span> <span class="token-type">CPlusPlusClass</span> {
+    <span class="token-keyword">public struct</span> <span class="token-type">MetadataKind</span>: <span class="token-type">RawRepresentable</span>, <span class="token-type">Hashable</span>, <span class="token-type">Sendable</span>, <span class="token-type">CustomStringConvertible</span> {
+        <span class="token-keyword">public let</span> rawValue: <span class="token-type">String</span>
+        <span class="token-keyword">public static let</span> runtimeTypeInformation = <span class="token-type">Self</span>(rawValue: <span class="token-string">"RuntimeTypeInformation"</span>)
+        <span class="token-keyword">public static let</span> virtualTableSymbol = <span class="token-type">Self</span>(rawValue: <span class="token-string">"VirtualTableSymbol"</span>)
+    }
+    <span class="token-comment">// Purely additive properties on CPlusPlusClass:</span>
+    <span class="token-comment">// public let metadataKind: MetadataKind</span>
+    <span class="token-comment">// public let instanceSize: Int?</span>
+}
+
+<span class="token-keyword">public protocol</span> <span class="token-type">CPlusPlusClassProviding</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">var</span> identifier: <span class="token-type">String</span> { <span class="token-keyword">get</span> }
+    <span class="token-keyword">func</span> supplementalClasses(
+        in machO: <span class="token-keyword">any</span> <span class="token-type">MachORepresentableWithCache</span>,
+        symbolStore: <span class="token-type">CPlusPlusSymbolIndexStore</span>
+    ) -&gt; [<span class="token-type">CPlusPlusSupplementalClass</span>]
+}
+
+<span class="token-keyword">public final class</span> <span class="token-type">CPlusPlusClassProviderRegistry</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public static let</span> shared = <span class="token-type">CPlusPlusClassProviderRegistry</span>()
+    <span class="token-keyword">public init</span>()
+    <span class="token-keyword">public func</span> register(_ provider: <span class="token-keyword">any</span> <span class="token-type">CPlusPlusClassProviding</span>)
+    <span class="token-keyword">public var</span> registeredIdentifiers: [<span class="token-type">String</span>] { <span class="token-keyword">get</span> }
+}</code></pre>
+    </div>
+  </details>
+
+  <details>
+    <summary>3. MachOKernelCache 容器、强类型 IOKit API 与三步恢复算法</summary>
+    <div class="details-body">
+<pre><code><span class="token-keyword">public final class</span> <span class="token-type">KernelCache</span>: <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public enum</span> <span class="token-type">Kind</span>: <span class="token-type">Hashable</span>, <span class="token-type">Sendable</span> { <span class="token-keyword">case</span> fileset, standaloneKernel, standaloneKext }
+    <span class="token-keyword">public let</span> sourceURL: <span class="token-type">URL</span>
+    <span class="token-keyword">public let</span> mappedURL: <span class="token-type">URL</span>
+    <span class="token-keyword">public let</span> kind: <span class="token-type">Kind</span>
+    <span class="token-keyword">public let</span> machOFile: <span class="token-type">MachOFile</span>
+    <span class="token-keyword">public let</span> entries: [<span class="token-type">KernelCacheEntry</span>]
+
+    <span class="token-keyword">public init</span>(url: <span class="token-type">URL</span>, cacheDirectory: <span class="token-type">URL</span>? = <span class="token-keyword">nil</span>) <span class="token-keyword">throws</span>
+    <span class="token-keyword">public func</span> image(forBundleIdentifier bundleIdentifier: <span class="token-type">String</span>) <span class="token-keyword">throws</span> -&gt; <span class="token-type">MachOFile</span>?
+    <span class="token-keyword">public func</span> image(containingAddress address: <span class="token-type">UInt64</span>) <span class="token-keyword">throws</span> -&gt; <span class="token-type">MachOFile</span>?
+}
+
+<span class="token-keyword">public struct</span> <span class="token-type">IOKitClass</span>: <span class="token-type">Hashable</span>, <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public let</span> name: <span class="token-type">String</span>
+    <span class="token-keyword">public let</span> bundleIdentifier: <span class="token-type">String</span>
+    <span class="token-keyword">public let</span> metaClassAddress: <span class="token-type">UInt64</span>
+    <span class="token-keyword">public let</span> metaClassOffset: <span class="token-type">Int</span>
+    <span class="token-keyword">public let</span> superClassName: <span class="token-type">String</span>?
+    <span class="token-keyword">public let</span> superMetaClassAddress: <span class="token-type">UInt64</span>?
+    <span class="token-keyword">public let</span> instanceSize: <span class="token-type">Int</span>
+    <span class="token-keyword">public let</span> virtualTableAddress: <span class="token-type">UInt64</span>?
+    <span class="token-keyword">public let</span> metaVirtualTableAddress: <span class="token-type">UInt64</span>?
+}</code></pre>
+      <ol>
+        <li><strong>OSMetaClass 构造器扫描</strong>：查经典 4 参与 zone 6 参构造器（stripped 回退 <code>"IORegistryEntry"</code>/<code>"IOService"</code> 字符串引用），扫 <code>__TEXT_EXEC</code> 调用点及 stub，回溯函数入口追踪 <code>x0..x3</code> 与紧随其后的 <code>str xN, [x0]</code> 元类虚表指针。</li>
+        <li><strong>动态 <code>getMetaClass()</code> 反查主虚表</strong>：从 <code>__ZTV8OSObject</code> 动态取槽位索引，扫描数据段候选虚表并对该槽位轻量求值匹配 <code>metaClassAddress</code>。</li>
+        <li><strong>非 <code>OSObject</code> 补全与跨 kext 补名</strong>：收集剩余有符号 <code>__ZTV*</code> 虚表，借助 <code>FilesetImageLocator</code> 与既有 <code>VirtualFunctionNaming</code> 沿基类链命名虚函数并标出重写/继承。</li>
+      </ol>
+    </div>
+  </details>
+</section>
+
+<section id="research">
+  <h2>前期调研与小实验</h2>
+  <details>
+    <summary>实机小实验（本机 macOS 27 arm64e kernelcache，118.9 MB / 345 个镜像）</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>实验主题</th><th>实测数字</th><th>对方案的直接约束</th></tr></thead>
+        <tbody>
+          <tr><td>外层 <code>LC_DYLD_CHAINED_FIXUPS</code></td><td>1,053,473 个指针（<code>__DATA_CONST</code> 1,030,803 + <code>__DATA</code> 22,670，全为 format 8）</td><td>绝不可全量缓存进全局字典，改为 <code>pointers(inFileRange:in:)</code> 按页区间解码</td></tr>
+          <tr><td><code>OSMetaClass</code> 构造器扫描</td><td>90 ms 恢复 3,829 个类（0 失败，99.05% 符号覆盖 + 85 隐藏类）与 98.3% 元类虚表</td><td>直接扫描代码段构造调用点（+ stub 跳板），可进一步收齐余下 36 个嵌套 helper 类</td></tr>
+          <tr><td><code>getMetaClass()</code> 主虚表关联</td><td>8,246 个 <code>__ZTV</code> = 3,773 元类表 + 3,756 主虚表匹配 + 717 非 <code>OSObject</code> 虚表</td><td>动态取 <code>getMetaClass()</code> 槽位（macOS 为 7），并与有符号 <code>__ZTV</code> 双路互补</td></tr>
+          <tr><td>独立内核与 <code>.kext</code></td><td><code>kernel.release.t6000</code> 用 format 7 chained fixups；x86_64 <code>SoftRAID.kext</code> 用经典 <code>extreloff</code>/<code>locreloff</code></td><td>第一阶段覆盖 chained fixups 独立内核/kext，经典重定位入后续项</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+<section id="impact">
+  <h2>影响</h2>
+  <ul>
+    <li><strong>源码兼容性</strong>：<code>MachOKit</code> 纯新增与修复；<code>MachOKitExtensions</code> 3.x 纯增量兼容（<code>CPlusPlusClass.typeInfoOffset</code> 保留，新增 <code>metadataKind</code> 与 <code>instanceSize</code>）；<code>MachOKernelCache</code> 为全新私有库。</li>
+    <li><strong>下游影响</strong>：<code>MachOSwiftSection</code> / <code>MachOObjCSection</code> 零破坏升级；<code>RuntimeViewer</code> 后续可沿用官方/开源 trait 接入私有 <code>MachOKernelCache</code>；<code>Machina</code> 直接在 <code>MachinaKit</code> 中消费。</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2>落地步骤（带验收）</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>步骤</th><th>依赖</th><th>交付内容</th><th>验收标准</th></tr></thead>
+    <tbody>
+      <tr><td class="numeric">1</td><td>无</td><td><code>MachOKit</code> 高位内核地址与 <code>stripPointerTags</code> 修复</td><td><code>SegmentAddressAboveIntMaxTests</code> 与新增高位用例全绿</td></tr>
+      <tr><td class="numeric">2</td><td class="numeric">1</td><td><code>MachOKit</code> <code>MH_FILESET</code> 子镜像与 <code>pointers(inFileRange:in:)</code></td><td><code>FilesetMachOTests</code> 合成 fileset 全绿</td></tr>
+      <tr><td class="numeric"><strong>C1</strong></td><td class="numeric">1, 2</td><td>检查点：<code>MachOKit</code> 全量构建并无崩溃直读本机 345 个 fileset entries</td><td><code>swift test</code> 退出码 0 + 实机枚举验证</td></tr>
+      <tr><td class="numeric">3</td><td>C1</td><td><code>MachOKitExtensions</code> 高位符号、<code>.filesetImage</code> 缓存键与按页 rebase</td><td><code>KernelAddressSymbolTests</code> / <code>MachOSymbolsTests</code> / <code>MachOCachesTests</code> 全绿</td></tr>
+      <tr><td class="numeric">4</td><td class="numeric">3</td><td><code>FilesetImageLocator</code>、可执行段分离与 <code>ARM64InstructionWord</code> 扩充</td><td><code>MachOAddressResolutionTests</code> 全绿</td></tr>
+      <tr><td class="numeric">5</td><td class="numeric">4</td><td><code>CPlusPlusSymbols</code> fileset 指针槽、基类定位与 <code>CPlusPlusClassProviderRegistry</code></td><td><code>CPlusPlusSymbolsTests</code>（含既有 RTTI 全量回归）全绿</td></tr>
+      <tr><td class="numeric"><strong>C2</strong></td><td class="numeric">3, 4, 5</td><td>检查点：<code>MachOKitExtensions</code> 全部非冻结测试套件通过</td><td>全量 <code>swift test</code> 退出码 0</td></tr>
+      <tr><td class="numeric">6</td><td>C2</td><td>新建私有包 <code>MachOKernelCache</code>：IMG4/IM4P/LZFSE/LZSS 与 <code>KernelCache</code></td><td><code>ContainerTests</code> 全绿并能打开本机 Preboot <code>kernelcache</code></td></tr>
+      <tr><td class="numeric">7</td><td class="numeric">6</td><td><code>OSMetaClass</code> 双构造器 + stripped 回退 + <code>metaVtable</code> 扫描器</td><td><code>SyntheticIOKitTests</code> 合成 arm64 用例 100% 恢复</td></tr>
+      <tr><td class="numeric">8</td><td class="numeric">7</td><td>动态 <code>getMetaClass()</code> 主虚表 + 非 <code>OSObject</code> <code>__ZTV</code> + 自动桥接注册</td><td><code>SystemKernelCacheCensusTests</code> 在本机 macOS 27 kernelcache 上覆盖率 &ge; 99%</td></tr>
+      <tr><td class="numeric"><strong>C3</strong></td><td class="numeric">6, 7, 8</td><td>检查点：三仓端到端实机普查（Preboot kernelcache + <code>kernel.release.t6000</code>）</td><td>记录恢复类数、虚表数、耗时与峰值内存写入「实测结果」</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="results">
+  <h2>实测结果</h2>
+  <p>实现后填写。</p>
+</section>
+
+<section id="follow-ups">
+  <h2>后续项</h2>
+  <ul>
+    <li>iOS 12–15 历史格式（<code>__thread_starts</code>、<code>__PRELINK_INFO</code> / <code>IOCFUnserialize</code>）。</li>
+    <li>传统 <code>extreloff</code>/<code>locreloff</code> 重定位独立 x86_64 <code>.kext</code>。</li>
+    <li>ARM64e 虚表 16-bit PAC diversity 辅助恢复（用于全 stripped iOS kernelcache）。</li>
+    <li><code>AuxKC</code>（<code>cacheLevel &gt; 0</code>）联合解析与 <code>RuntimeViewer</code> / <code>Machina</code> 消费层接入。</li>
+  </ul>
+</section>
+
+<section id="log">
+  <h2>决策日志</h2>
+  <details>
+    <summary>7 条，最近一条：2026-12-21 Accepted</summary>
+    <div class="details-body">
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td class="numeric">2026-12-21</td><td>Created as Draft</td><td>启动跨仓 kernelcache 解析与无 RTTI C++ 类恢复提案，主提案维护于 <code>MachOKitExtensions</code>。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>可选工序</td><td>启用「带验收」「独立方案对比」「做小实验」三项可选工序。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>仓库与边界定案</td><td>仅处理 kernelcache（不碰 DriverKit），核心解析不进 RuntimeViewer；新建私有独立包 <code>MachOKernelCache</code>，三仓边界明确。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>否决合进 <code>MachOKit</code> 或 <code>MachOKitExtensions</code></td><td>IMG4/LZFSE 与 IOKit 静态模拟体量独立，抽成独立私有库避免污染跨平台底层与通用层。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>独立方案对比</td><td>差异 6 处：查证吸收 5 处，转小实验 2 处，转用户取舍 4 处。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>定案 4 项取舍</td><td>落盘缓存 <code>mmap</code>；3.x 纯增量兼容；保留业务类与 <code>Foo::MetaClass</code>；第一阶段聚焦现代 <code>MH_FILESET</code> 与 chained fixups 独立内核/kext。</td></tr>
+          <tr><td class="numeric">2026-12-21</td><td>Accepted</td><td>用户批准提案并授权创建私有仓库 <code>MxIris-Reverse-Engineering/MachOKernelCache</code>，确认当前会话逐步实现并启用带验收。</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </details>
+</section>
+
+</main>
+</div>
+</body>
+</html>
