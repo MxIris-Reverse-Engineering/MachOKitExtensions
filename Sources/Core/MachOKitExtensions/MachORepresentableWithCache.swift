@@ -196,7 +196,9 @@ extension MachORepresentableWithCache {
                     // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
                     // SymbolValueOffsetConverter retains raw virtual addresses for BSS symbols
                     // so they never collide with the next file-backed segment's file offsets.
-                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
+                    // Skip __PAGEZERO (vmaddr = 0, vmsize = 4 GiB, filesize = 0) so out-of-file
+                    // offsets on 64-bit executables still fall through to preferredLoadAddress + offset.
+                    for segment in segments where segment.segmentName != "__PAGEZERO" && segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
                         let virtualStart = segment.unsignedVirtualMemoryAddress
                         if unsignedOffset >= virtualStart {
                             let delta = unsignedOffset - virtualStart
@@ -216,7 +218,7 @@ extension MachORepresentableWithCache {
                             }
                         }
                     }
-                    for segment in segments where segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
+                    for segment in segments where segment.segmentName != "__PAGEZERO" && segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
                         let virtualStart = segment.unsignedVirtualMemoryAddress
                         if unsignedOffset >= virtualStart {
                             let delta = unsignedOffset - virtualStart

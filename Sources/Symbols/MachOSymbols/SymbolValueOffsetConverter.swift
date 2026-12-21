@@ -48,16 +48,18 @@ public struct SymbolValueOffsetConverter: Sendable {
         } else {
             // Read once: `segments` walks the load commands on every access.
             accounting = .segments(machOFile.is64Bit
-                ? machOFile.segments64.map {
-                    SegmentMapping(
+                ? machOFile.segments64.compactMap {
+                    guard $0.segmentName != "__PAGEZERO" else { return nil }
+                    return SegmentMapping(
                         virtualMemoryAddress: UInt64($0.layout.vmaddr),
                         virtualMemorySize: UInt64($0.layout.vmsize),
                         fileOffset: UInt64($0.layout.fileoff),
                         fileSize: UInt64($0.layout.filesize)
                     )
                 }
-                : machOFile.segments32.map {
-                    SegmentMapping(
+                : machOFile.segments32.compactMap {
+                    guard $0.segmentName != "__PAGEZERO" else { return nil }
+                    return SegmentMapping(
                         virtualMemoryAddress: UInt64($0.layout.vmaddr),
                         virtualMemorySize: UInt64($0.layout.vmsize),
                         fileOffset: UInt64($0.layout.fileoff),

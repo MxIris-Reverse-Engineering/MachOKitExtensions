@@ -493,4 +493,63 @@ struct FilesetAndInstructionDecodingTests {
         // Out-of-segment negative offsets still return nil in ImageAddressSpace.
         #expect(addressSpace.address(forOffset: -16) == nil)
     }
+
+    @Test func pageZeroExecutableDoesNotMatchZeroFillBSSFallback() throws {
+        // Reproduces a normal 64-bit userland executable with __PAGEZERO
+        // (vmaddr = 0, vmsize = 4 GiB, filesize = 0) followed by __TEXT at 0x100000000.
+        var bytes = [UInt8](repeating: 0, count: 0x4000)
+        func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    bytes[offset + index] = byte
+                }
+            }
+        }
+        func writeString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                bytes[offset + index] = byte
+            }
+        }
+        func writeSegment64(
+            named name: String,
+            at offset: Int,
+            virtualMemoryAddress: UInt64,
+            virtualMemorySize: UInt64,
+            fileOffset: UInt64,
+            fileSize: UInt64,
+            protection: Int32
+        ) {
+            write(UInt32(0x19), at: offset)
+            write(UInt32(72), at: offset + 4)
+            writeString(name, at: offset + 8)
+            write(virtualMemoryAddress, at: offset + 24)
+            write(virtualMemorySize, at: offset + 32)
+            write(fileOffset, at: offset + 40)
+            write(fileSize, at: offset + 48)
+            write(protection, at: offset + 56)
+            write(protection, at: offset + 60)
+        }
+
+        writeSegment64(named: "__PAGEZERO", at: 32, virtualMemoryAddress: 0, virtualMemorySize: 0x1_0000_0000, fileOffset: 0, fileSize: 0, protection: 0)
+        writeSegment64(named: "__TEXT", at: 104, virtualMemoryAddress: 0x1_0000_0000, virtualMemorySize: 0x4000, fileOffset: 0, fileSize: 0x4000, protection: 5)
+        write(UInt32(0xFEED_FACF), at: 0)
+        write(UInt32(0x0100_000C), at: 4)
+        write(UInt32(0x0000_0000), at: 8)
+        write(UInt32(0x2), at: 12)
+        write(UInt32(2), at: 16)
+        write(UInt32(144), at: 20)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ImageAddressSpacePageZero-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let executable = try MachOFile(url: url)
+        let addressSpace = ImageAddressSpace(of: executable)
+        // Offset 0x20000 lies past __TEXT's fileSize and inside __PAGEZERO's VM range:
+        // ImageAddressSpace must still return nil, and MachORepresentableWithCache must
+        // fall through to preferredLoadAddress + offset (0x100020000), never 0x20000.
+        #expect(addressSpace.address(forOffset: 0x20000) == nil)
+        #expect(executable.address(forOffset: 0x20000) == 0x1_0002_0000)
+    }
 }

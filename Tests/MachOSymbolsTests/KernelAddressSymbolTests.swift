@@ -30,7 +30,7 @@ struct KernelAddressSymbolTests {
     private static let kernelRebaseTargetOffset: UInt64 = 0x4200
     private static let driverRebaseTargetOffset: UInt64 = 0x8400
 
-    private static let kernelVtableAddress: UInt64 = dataConstAddress + 0x10
+    private static let kernelVirtualTableAddress: UInt64 = dataConstAddress + 0x10
     private static let kernelMetaClassBSSAddress: UInt64 = dataAddress + 0x5020
     private static let driverMetaClassAddress: UInt64 = dataConstAddress + 0x4018
 
@@ -120,23 +120,23 @@ struct KernelAddressSymbolTests {
         let stringTableOffset = Int(linkEditFileOffset) + 0x60
         let fixupsOffset = Int(linkEditFileOffset) + 0x160
 
-        let kernelVtableSymbolName = "__ZTV8OSObject"
+        let kernelVirtualTableSymbolName = "__ZTV8OSObject"
         let kernelMetaClassSymbolName = "__ZN8OSObject10gMetaClassE"
         let driverMetaClassSymbolName = "__ZN15SyntheticDriver10gMetaClassE"
 
-        let kernelVtableStringIndex = 1
-        let kernelMetaClassStringIndex = kernelVtableStringIndex + kernelVtableSymbolName.utf8.count + 1
+        let kernelVirtualTableStringIndex = 1
+        let kernelMetaClassStringIndex = kernelVirtualTableStringIndex + kernelVirtualTableSymbolName.utf8.count + 1
         let driverMetaClassStringIndex = kernelMetaClassStringIndex + kernelMetaClassSymbolName.utf8.count + 1
-        writeString(kernelVtableSymbolName, at: stringTableOffset + kernelVtableStringIndex)
+        writeString(kernelVirtualTableSymbolName, at: stringTableOffset + kernelVirtualTableStringIndex)
         writeString(kernelMetaClassSymbolName, at: stringTableOffset + kernelMetaClassStringIndex)
         writeString(driverMetaClassSymbolName, at: stringTableOffset + driverMetaClassStringIndex)
         let stringTableSize = driverMetaClassStringIndex + driverMetaClassSymbolName.utf8.count + 1
 
         // kernel nlist_64[0]: __ZTV8OSObject in __DATA_CONST
-        write(UInt32(kernelVtableStringIndex), at: kernelSymbolTableOffset)
+        write(UInt32(kernelVirtualTableStringIndex), at: kernelSymbolTableOffset)
         write(UInt8(0x0F), at: kernelSymbolTableOffset + 4) // N_SECT | N_EXT
         write(UInt8(1), at: kernelSymbolTableOffset + 5)
-        write(kernelVtableAddress, at: kernelSymbolTableOffset + 8)
+        write(kernelVirtualTableAddress, at: kernelSymbolTableOffset + 8)
 
         // kernel nlist_64[1]: __ZN8OSObject10gMetaClassE in __DATA zero-fill BSS tail
         write(UInt32(kernelMetaClassStringIndex), at: kernelSymbolTableOffset + 16)
@@ -476,13 +476,13 @@ struct KernelAddressSymbolTests {
         let driver = try #require(children.last)
 
         // stripPointerTags preserves high-half kernel addresses (bit 55 set).
-        #expect(kernel.stripPointerTags(of: Self.kernelVtableAddress) == Self.kernelVtableAddress)
-        let signedKernelAddress = Self.kernelVtableAddress & 0x00FF_FFFF_FFFF_FFFF
-        #expect(kernel.stripPointerTags(of: signedKernelAddress) == Self.kernelVtableAddress)
+        #expect(kernel.stripPointerTags(of: Self.kernelVirtualTableAddress) == Self.kernelVirtualTableAddress)
+        let signedKernelAddress = Self.kernelVirtualTableAddress & 0x00FF_FFFF_FFFF_FFFF
+        #expect(kernel.stripPointerTags(of: signedKernelAddress) == Self.kernelVirtualTableAddress)
 
         // address(forOffset:) maps non-contiguous __TEXT, __DATA_CONST and __DATA BSS tail back to high-half addresses.
         #expect(kernel.address(forOffset: Int(Self.kernelTextFileOffset + 0x10)) == Self.kernelTextAddress + 0x10)
-        #expect(kernel.address(forOffset: Int(Self.dataConstFileOffset + 0x10)) == Self.kernelVtableAddress)
+        #expect(kernel.address(forOffset: Int(Self.dataConstFileOffset + 0x10)) == Self.kernelVirtualTableAddress)
         let rawBSSSymbolValue = Int(bitPattern: UInt(Self.kernelMetaClassBSSAddress))
         #expect(kernel.address(forOffset: rawBSSSymbolValue) == Self.kernelMetaClassBSSAddress)
 
@@ -497,9 +497,9 @@ struct KernelAddressSymbolTests {
         #expect(kernel.address(forOffset: Int(Self.linkEditFileOffset + 0x20)) == Self.linkEditAddress + 0x20)
 
         // SymbolValueOffsetConverter maps bit-63 kernel values and keeps out-of-segment constants unchanged.
-        let rawVtableSymbolValue = Int(bitPattern: UInt(Self.kernelVtableAddress))
+        let rawVirtualTableSymbolValue = Int(bitPattern: UInt(Self.kernelVirtualTableAddress))
         let absoluteConstantValue = Int(bitPattern: UInt(0x8000_0000_0000_1234))
-        #expect(converter.offset(forSymbolValue: rawVtableSymbolValue) == Int(Self.dataConstFileOffset + 0x10))
+        #expect(converter.offset(forSymbolValue: rawVirtualTableSymbolValue) == Int(Self.dataConstFileOffset + 0x10))
         #expect(converter.offset(forSymbolValue: rawBSSSymbolValue) == rawBSSSymbolValue)
         #expect(converter.offset(forSymbolValue: absoluteConstantValue) == absoluteConstantValue)
 
@@ -539,7 +539,7 @@ struct KernelAddressSymbolTests {
         #expect(!temporary.fileset.cached.storage.hasComputedFixupPointersByOffset)
 
         // Bit-47 PAC zeroing inside a high-half address with top 16 bits == 0xFFFF is restored.
-        #expect(kernel.stripPointerTags(of: 0xFFFF_7E00_0701_0010) == Self.kernelVtableAddress)
+        #expect(kernel.stripPointerTags(of: 0xFFFF_7E00_0701_0010) == Self.kernelVirtualTableAddress)
     }
 
     @Test func filesetExportTrieOffsetsConvertThroughChildSegmentMapping() throws {

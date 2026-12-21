@@ -36,9 +36,9 @@ struct CPlusPlusClassProviderTests {
     private static let driverStartFunctionAddress: UInt64 = driverTextExecAddress + 0x200
     private static let driverStartFunctionOffset: Int = Int(driverTextExecFileOffset + 0x200)
     private static let driverMetaClassOffset: Int = Int(dataConstFileOffset + 0x4200)
-    private static let driverVtableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4010)
-    private static let driverMetaVtableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4080)
-    private static let driverRawHelperVtableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4100)
+    private static let driverVirtualTableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4010)
+    private static let driverMetaVirtualTableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4080)
+    private static let driverRawHelperVirtualTableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4100)
 
     private static func makeSyntheticKernelFileset() -> Data {
         var bytes = [UInt8](repeating: 0, count: Int(linkEditFileOffset + linkEditFileSize))
@@ -164,8 +164,8 @@ struct CPlusPlusClassProviderTests {
         let kernelReleaseRuntimeOffset = kernelReleaseFunctionAddress - outerTextAddress
         let driverStartRuntimeOffset = driverStartFunctionAddress - outerTextAddress
         // next = 2 (stride 4 -> +8 bytes)
-        write((kernelReleaseRuntimeOffset & 0x3FFF_FFFF) | (UInt64(2) << 51), at: driverVtableAddressPointOffset)
-        write(driverStartRuntimeOffset & 0x3FFF_FFFF, at: driverVtableAddressPointOffset + 8)
+        write((kernelReleaseRuntimeOffset & 0x3FFF_FFFF) | (UInt64(2) << 51), at: driverVirtualTableAddressPointOffset)
+        write(driverStartRuntimeOffset & 0x3FFF_FFFF, at: driverVirtualTableAddressPointOffset + 8)
 
         // Outer header + load commands
         var cursor = 32
@@ -422,7 +422,7 @@ struct CPlusPlusClassProviderTests {
                         ],
                         virtualTables: [
                             CPlusPlusSupplementalVirtualTable(
-                                addressPointOffset: CPlusPlusClassProviderTests.driverVtableAddressPointOffset,
+                                addressPointOffset: CPlusPlusClassProviderTests.driverVirtualTableAddressPointOffset,
                                 offsetToTop: 0,
                                 slots: [
                                     .otherImage(address: CPlusPlusClassProviderTests.kernelReleaseFunctionAddress),
@@ -436,7 +436,7 @@ struct CPlusPlusClassProviderTests {
                         scopePath: ["SyntheticDriver", "MetaClass"],
                         baseName: "MetaClass",
                         mangledTypeName: "N15SyntheticDriver9MetaClassE",
-                        primaryOffset: CPlusPlusClassProviderTests.driverMetaVtableAddressPointOffset,
+                        primaryOffset: CPlusPlusClassProviderTests.driverMetaVirtualTableAddressPointOffset,
                         metadataKind: Self.ioKitKind,
                         instanceSize: nil,
                         virtualTables: []
@@ -446,12 +446,12 @@ struct CPlusPlusClassProviderTests {
                         scopePath: ["RawHelper"],
                         baseName: "RawHelper",
                         mangledTypeName: "9RawHelper",
-                        primaryOffset: CPlusPlusClassProviderTests.driverRawHelperVtableAddressPointOffset,
+                        primaryOffset: CPlusPlusClassProviderTests.driverRawHelperVirtualTableAddressPointOffset,
                         metadataKind: .virtualTableSymbol,
                         instanceSize: nil,
                         virtualTables: [
                             CPlusPlusSupplementalVirtualTable(
-                                addressPointOffset: CPlusPlusClassProviderTests.driverRawHelperVtableAddressPointOffset,
+                                addressPointOffset: CPlusPlusClassProviderTests.driverRawHelperVirtualTableAddressPointOffset,
                                 offsetToTop: 0,
                                 slots: [
                                     .function(offset: CPlusPlusClassProviderTests.driverStartFunctionOffset),
@@ -509,9 +509,9 @@ struct CPlusPlusClassProviderTests {
         #expect(kernelDerived.map(\.qualifiedName) == ["IOService"])
 
         // Cross-fileset virtual function naming resolves inherited OSObject::release() across images.
-        let vtables = store.virtualTables(of: syntheticDriver, in: driver)
-        #expect(vtables.count == 1)
-        let functions = vtables[0].functions
+        let virtualTables = store.virtualTables(of: syntheticDriver, in: driver)
+        #expect(virtualTables.count == 1)
+        let functions = virtualTables[0].functions
         #expect(functions.count == 2)
         #expect(functions[0].name?.demangledName == "OSObject::release()")
         #expect(functions[0].baseFunction?.className == "OSObject")
@@ -533,20 +533,20 @@ struct CPlusPlusClassProviderTests {
         let slots = ImagePointerSlots(image: .file(driver))
         #expect(slots.isFilesetImage)
         #expect(slots.isExecutable(offset: Self.driverStartFunctionOffset))
-        #expect(!slots.isExecutable(offset: Self.driverVtableAddressPointOffset))
+        #expect(!slots.isExecutable(offset: Self.driverVirtualTableAddressPointOffset))
 
         var seenSlots: [(Int, ImagePointerSlots.Content)] = []
         slots.forEachDataSlot { offset, content in
             seenSlots.append((offset, content))
         }
         #expect(seenSlots.count == 2)
-        #expect(seenSlots[0].0 == Self.driverVtableAddressPointOffset)
+        #expect(seenSlots[0].0 == Self.driverVirtualTableAddressPointOffset)
         #expect(seenSlots[0].1 == .externalAddress(Self.kernelReleaseFunctionAddress))
-        #expect(seenSlots[1].0 == Self.driverVtableAddressPointOffset + 8)
+        #expect(seenSlots[1].0 == Self.driverVirtualTableAddressPointOffset + 8)
         #expect(seenSlots[1].1 == .internalPointer(offset: Self.driverStartFunctionOffset, topByte: 0))
 
-        #expect(!slots.holdsSmallInteger(atOffset: Self.driverVtableAddressPointOffset))
-        #expect(slots.holdsSmallInteger(atOffset: Self.driverVtableAddressPointOffset - 8))
+        #expect(!slots.holdsSmallInteger(atOffset: Self.driverVirtualTableAddressPointOffset))
+        #expect(slots.holdsSmallInteger(atOffset: Self.driverVirtualTableAddressPointOffset - 8))
     }
 
     @Test func siblingFilesetImagesShareSingleLocatorInstance() throws {
@@ -627,5 +627,222 @@ struct CPlusPlusClassProviderTests {
         #expect(stdException.typeInfoOffset != 0xDEAD)
         #expect(stdException.instanceSize == 16)
         #expect(stdException.hasVirtualTable)
+    }
+
+    @Test func imagePointerSlotsIgnoresPageZeroAndZeroFillBSSAddresses() throws {
+        // Standalone executable with __PAGEZERO, __TEXT, __DATA (with zerofill BSS tail), and __LINKEDIT.
+        // A chained rebase targeting __DATA's BSS tail (delta >= filesize) must NOT collide onto __LINKEDIT,
+        // and a rebase targeting __PAGEZERO must NOT collide onto __TEXT.
+        let textAddress: UInt64 = 0x1_0000_0000
+        let dataAddress: UInt64 = 0x1_0000_4000
+        let linkEditAddress: UInt64 = 0x1_0000_8000
+        var bytes = [UInt8](repeating: 0, count: 0x6000)
+
+        func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    bytes[offset + index] = byte
+                }
+            }
+        }
+        func writeString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                bytes[offset + index] = byte
+            }
+        }
+        func writeSegment64(
+            named name: String,
+            at offset: Int,
+            virtualMemoryAddress: UInt64,
+            virtualMemorySize: UInt64,
+            fileOffset: UInt64,
+            fileSize: UInt64,
+            protection: Int32,
+            sections: [(name: String, address: UInt64, size: UInt64, offset: UInt32, flags: UInt32)] = []
+        ) -> Int {
+            let commandSize = 72 + sections.count * 80
+            write(UInt32(0x19), at: offset)
+            write(UInt32(commandSize), at: offset + 4)
+            writeString(name, at: offset + 8)
+            write(virtualMemoryAddress, at: offset + 24)
+            write(virtualMemorySize, at: offset + 32)
+            write(fileOffset, at: offset + 40)
+            write(fileSize, at: offset + 48)
+            write(protection, at: offset + 56)
+            write(protection, at: offset + 60)
+            write(UInt32(sections.count), at: offset + 64)
+            var sectionCursor = offset + 72
+            for section in sections {
+                writeString(section.name, at: sectionCursor)
+                writeString(name, at: sectionCursor + 16)
+                write(section.address, at: sectionCursor + 32)
+                write(section.size, at: sectionCursor + 40)
+                write(section.offset, at: sectionCursor + 48)
+                write(UInt32(3), at: sectionCursor + 52)
+                write(section.flags, at: sectionCursor + 64)
+                sectionCursor += 80
+            }
+            return commandSize
+        }
+
+        // Chained fixup in __DATA (seg[2], fileoff = 0x4000, filesize = 0x1000, vmsize = 0x4000):
+        //   0x4010: DYLD_CHAINED_PTR_64_OFFSET rebase -> runtimeOffset = 0x5200 (lands in __DATA BSS tail 0x1_0000_5200!)
+        //   0x4018: DYLD_CHAINED_PTR_64_OFFSET rebase -> runtimeOffset = 0x100 (valid __TEXT file-backed target!)
+        let bssRebaseWord: UInt64 = (UInt64(2) << 51) | UInt64(0x5200)
+        let textRebaseWord: UInt64 = UInt64(0x100)
+        write(bssRebaseWord, at: 0x4010)
+        write(textRebaseWord, at: 0x4018)
+
+        let fixupsOffset = 0x5000
+        write(UInt32(0), at: fixupsOffset + 0)
+        write(UInt32(32), at: fixupsOffset + 4)
+        write(UInt32(128), at: fixupsOffset + 8)
+        write(UInt32(128), at: fixupsOffset + 12)
+        write(UInt32(0), at: fixupsOffset + 16)
+        write(UInt32(1), at: fixupsOffset + 20)
+        write(UInt32(0), at: fixupsOffset + 24)
+
+        let startsInImageOffset = fixupsOffset + 32
+        write(UInt32(4), at: startsInImageOffset + 0)
+        write(UInt32(0), at: startsInImageOffset + 4)  // __PAGEZERO
+        write(UInt32(0), at: startsInImageOffset + 8)  // __TEXT
+        write(UInt32(20), at: startsInImageOffset + 12) // __DATA
+        write(UInt32(0), at: startsInImageOffset + 16) // __LINKEDIT
+
+        let segmentStartsOffset = startsInImageOffset + 20
+        write(UInt32(24), at: segmentStartsOffset + 0)
+        write(UInt16(0x4000), at: segmentStartsOffset + 4)
+        write(UInt16(6), at: segmentStartsOffset + 6) // DYLD_CHAINED_PTR_64_OFFSET
+        write(UInt64(0x4000), at: segmentStartsOffset + 8)
+        write(UInt32(0), at: segmentStartsOffset + 16)
+        write(UInt16(1), at: segmentStartsOffset + 20)
+        write(UInt16(0x10), at: segmentStartsOffset + 22)
+
+        var cursor = 32
+        cursor += writeSegment64(named: "__PAGEZERO", at: cursor, virtualMemoryAddress: 0, virtualMemorySize: 0x1_0000_0000, fileOffset: 0, fileSize: 0, protection: 0)
+        cursor += writeSegment64(named: "__TEXT", at: cursor, virtualMemoryAddress: textAddress, virtualMemorySize: 0x4000, fileOffset: 0, fileSize: 0x4000, protection: 5)
+        cursor += writeSegment64(named: "__DATA", at: cursor, virtualMemoryAddress: dataAddress, virtualMemorySize: 0x4000, fileOffset: 0x4000, fileSize: 0x1000, protection: 3, sections: [
+            ("__data", dataAddress, 0x100, 0x4000, 0x0),
+        ])
+        cursor += writeSegment64(named: "__LINKEDIT", at: cursor, virtualMemoryAddress: linkEditAddress, virtualMemorySize: 0x1000, fileOffset: 0x5000, fileSize: 0x1000, protection: 1)
+        write(UInt32(0x8000_0034), at: cursor)
+        write(UInt32(16), at: cursor + 4)
+        write(UInt32(fixupsOffset), at: cursor + 8)
+        write(UInt32(160), at: cursor + 12)
+        cursor += 16
+
+        write(UInt32(0xFEED_FACF), at: 0)
+        write(UInt32(0x0100_000C), at: 4)
+        write(UInt32(0x0000_0000), at: 8)
+        write(UInt32(0x2), at: 12)
+        write(UInt32(5), at: 16)
+        write(UInt32(cursor - 32), at: 20)
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ImagePointerSlotsPageZeroBSS-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let executable = try MachOFile(url: url)
+        let slots = ImagePointerSlots(image: .file(executable))
+        // Slot 0x4010 targets __DATA's zero-fill BSS tail (must NOT map to __LINKEDIT 0x5200).
+        #expect(slots.content(atOffset: 0x4010) == nil)
+        // Slot 0x4018 targets file-backed __TEXT + 0x100 (maps cleanly to file offset 0x100).
+        #expect(slots.content(atOffset: 0x4018) == .internalPointer(offset: 0x100, topByte: 0))
+
+        // Also test a legacy LC_DYLD_INFO_ONLY binary where a rebased slot holds an address inside
+        // __PAGEZERO (0x2000): makeAddressToOffsetMapper must ignore __PAGEZERO instead of mapping to __TEXT.
+        var legacyBytes = [UInt8](repeating: 0, count: 0x6000)
+        func writeLegacy<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
+            withUnsafeBytes(of: value.littleEndian) { source in
+                for (index, byte) in source.enumerated() {
+                    legacyBytes[offset + index] = byte
+                }
+            }
+        }
+        func writeLegacyString(_ string: String, at offset: Int) {
+            for (index, byte) in string.utf8.enumerated() {
+                legacyBytes[offset + index] = byte
+            }
+        }
+        func writeLegacySegment64(
+            named name: String,
+            at offset: Int,
+            virtualMemoryAddress: UInt64,
+            virtualMemorySize: UInt64,
+            fileOffset: UInt64,
+            fileSize: UInt64,
+            protection: Int32,
+            sections: [(name: String, address: UInt64, size: UInt64, offset: UInt32, flags: UInt32)] = []
+        ) -> Int {
+            let commandSize = 72 + sections.count * 80
+            writeLegacy(UInt32(0x19), at: offset)
+            writeLegacy(UInt32(commandSize), at: offset + 4)
+            writeLegacyString(name, at: offset + 8)
+            writeLegacy(virtualMemoryAddress, at: offset + 24)
+            writeLegacy(virtualMemorySize, at: offset + 32)
+            writeLegacy(fileOffset, at: offset + 40)
+            writeLegacy(fileSize, at: offset + 48)
+            writeLegacy(protection, at: offset + 56)
+            writeLegacy(protection, at: offset + 60)
+            writeLegacy(UInt32(sections.count), at: offset + 64)
+            var sectionCursor = offset + 72
+            for section in sections {
+                writeLegacyString(section.name, at: sectionCursor)
+                writeLegacyString(name, at: sectionCursor + 16)
+                writeLegacy(section.address, at: sectionCursor + 32)
+                writeLegacy(section.size, at: sectionCursor + 40)
+                writeLegacy(section.offset, at: sectionCursor + 48)
+                writeLegacy(UInt32(3), at: sectionCursor + 52)
+                writeLegacy(section.flags, at: sectionCursor + 64)
+                sectionCursor += 80
+            }
+            return commandSize
+        }
+
+        // Raw rebased pointer slots in __DATA (seg[2], fileoff 0x4000):
+        //   0x4010 -> 0x2000 (inside __PAGEZERO!)
+        //   0x4018 -> 0x1_0000_5200 (inside __DATA BSS tail!)
+        //   0x4020 -> 0x1_0000_0100 (valid __TEXT file-backed address!)
+        writeLegacy(UInt64(0x2000), at: 0x4010)
+        writeLegacy(dataAddress + 0x1200, at: 0x4018)
+        writeLegacy(textAddress + 0x100, at: 0x4020)
+        // Rebase opcodes at 0x5000: SET_TYPE_IMM(1), SET_SEGMENT_AND_OFFSET_ULEB(2, 0x10), DO_REBASE_IMM_TIMES(3), DONE
+        legacyBytes[0x5000] = 0x11
+        legacyBytes[0x5001] = 0x22
+        legacyBytes[0x5002] = 0x10
+        legacyBytes[0x5003] = 0x53
+        legacyBytes[0x5004] = 0x00
+
+        var legacyCursor = 32
+        legacyCursor += writeLegacySegment64(named: "__PAGEZERO", at: legacyCursor, virtualMemoryAddress: 0, virtualMemorySize: 0x1_0000_0000, fileOffset: 0, fileSize: 0, protection: 0)
+        legacyCursor += writeLegacySegment64(named: "__TEXT", at: legacyCursor, virtualMemoryAddress: textAddress, virtualMemorySize: 0x4000, fileOffset: 0, fileSize: 0x4000, protection: 5)
+        legacyCursor += writeLegacySegment64(named: "__DATA", at: legacyCursor, virtualMemoryAddress: dataAddress, virtualMemorySize: 0x4000, fileOffset: 0x4000, fileSize: 0x1000, protection: 3, sections: [
+            ("__data", dataAddress, 0x100, 0x4000, 0x0),
+        ])
+        legacyCursor += writeLegacySegment64(named: "__LINKEDIT", at: legacyCursor, virtualMemoryAddress: linkEditAddress, virtualMemorySize: 0x1000, fileOffset: 0x5000, fileSize: 0x1000, protection: 1)
+        writeLegacy(UInt32(0x8000_0022), at: legacyCursor) // LC_DYLD_INFO_ONLY
+        writeLegacy(UInt32(48), at: legacyCursor + 4)
+        writeLegacy(UInt32(0x5000), at: legacyCursor + 8)  // rebase_off
+        writeLegacy(UInt32(5), at: legacyCursor + 12)      // rebase_size
+        legacyCursor += 48
+
+        writeLegacy(UInt32(0xFEED_FACF), at: 0)
+        writeLegacy(UInt32(0x0100_000C), at: 4)
+        writeLegacy(UInt32(0x0000_0000), at: 8)
+        writeLegacy(UInt32(0x2), at: 12)
+        writeLegacy(UInt32(5), at: 16)
+        writeLegacy(UInt32(legacyCursor - 32), at: 20)
+
+        let legacyURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ImagePointerSlotsLegacyPageZeroBSS-\(UUID().uuidString)")
+        try Data(legacyBytes).write(to: legacyURL)
+        defer { try? FileManager.default.removeItem(at: legacyURL) }
+
+        let legacyExecutable = try MachOFile(url: legacyURL)
+        let legacySlots = ImagePointerSlots(image: .file(legacyExecutable))
+        #expect(legacySlots.content(atOffset: 0x4010) == nil)
+        #expect(legacySlots.content(atOffset: 0x4018) == nil)
+        #expect(legacySlots.content(atOffset: 0x4020) == .internalPointer(offset: 0x100, topByte: 0))
     }
 }

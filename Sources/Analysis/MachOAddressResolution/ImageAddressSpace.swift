@@ -50,7 +50,7 @@ import MachOKit
     /// command's fields as they stand: MachOKit's `Int` accessors trap on a
     /// value of 2^63 or more, which a malformed binary gives, so every
     /// comparison here measures from a start instead of summing to an end.
-    private let segments: [(fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
+    private let segments: [(isPageZero: Bool, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
 
     /// Where the image's mach header sits: the start of `__TEXT`.
     private let textSegmentAddress: UInt64?
@@ -74,7 +74,7 @@ import MachOKit
         let namedSegments: [(name: String, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, initialProtection: Int32, sectionCount: UInt32)] = machO.is64Bit
             ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
             : machO.segments32.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
-        segments = namedSegments.map { ($0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
+        segments = namedSegments.map { ($0.name == "__PAGEZERO", $0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
         let textSegment = namedSegments.first { $0.name == "__TEXT" }
         textSegmentAddress = textSegment?.virtualMemoryAddress
         textSegmentRange = textSegment.flatMap { segment in
@@ -191,7 +191,9 @@ import MachOKit
         // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
         // SymbolValueOffsetConverter leaves BSS symbols at their raw virtual address
         // so they never collide with subsequent file-backed segments.
-        for segment in segments where segment.virtualMemorySize > segment.fileSize {
+        // Skip __PAGEZERO (vmaddr = 0, vmsize = 4 GiB, filesize = 0) so out-of-file
+        // offsets on 64-bit executables keep returning `nil`.
+        for segment in segments where !segment.isPageZero && segment.virtualMemorySize > segment.fileSize {
             if unsignedOffset >= segment.virtualMemoryAddress {
                 let delta = unsignedOffset - segment.virtualMemoryAddress
                 if delta >= segment.fileSize, delta < segment.virtualMemorySize {

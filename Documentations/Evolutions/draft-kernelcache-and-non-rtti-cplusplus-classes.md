@@ -185,7 +185,7 @@
 kernelcache file (IMG4 / IM4P / raw MH_FILESET / MH_EXECUTE)
   |
   v
-KernelCacheContainer.extractToCacheFile(url:cacheDirectory:)
+KernelCacheContainer.prepareMappedFileURL(for:cacheDirectory:)
   |-- raw Mach-O  --> open directly via mmap
   |-- IMG4 / IM4P --> ASN1DERReader --> LZFSE (Compression) / LZSS
   |                   --> write cached raw Mach-O --> MachOFile(url:)
@@ -378,10 +378,10 @@ public struct KernelCacheError: Error, Sendable, CustomStringConvertible {
         public static let decompressionFailed: Self
         public static let invalidMachO: Self
         public static let cacheWriteFailed: Self
+        public static func ~= (pattern: Self, value: any Error) -> Bool
     }
     public let code: Code
     public let message: String
-    public static func ~= (pattern: Code, value: any Error) -> Bool
 }
 
 public enum KernelCacheContainer {

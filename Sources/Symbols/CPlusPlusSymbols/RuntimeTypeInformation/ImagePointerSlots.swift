@@ -410,11 +410,17 @@ final class ImagePointerSlots: @unchecked Sendable {
                 return Int(exactly: address - sharedRegionStart)
             }
         }
-        let segmentMappings: [(virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, fileOffset: UInt64)] = file.is64Bit
-            ? file.segments64.map { (UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), UInt64($0.layout.fileoff)) }
-            : file.segments32.map { (UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), UInt64($0.layout.fileoff)) }
+        let segmentMappings: [(virtualMemoryAddress: UInt64, fileSize: UInt64, fileOffset: UInt64)] = file.is64Bit
+            ? file.segments64.compactMap { segment in
+                guard segment.segmentName != "__PAGEZERO", segment.unsignedFileSize > 0 else { return nil }
+                return (segment.unsignedVirtualMemoryAddress, segment.unsignedFileSize, segment.unsignedFileOffset)
+            }
+            : file.segments32.compactMap { segment in
+                guard segment.segmentName != "__PAGEZERO", segment.unsignedFileSize > 0 else { return nil }
+                return (segment.unsignedVirtualMemoryAddress, segment.unsignedFileSize, segment.unsignedFileOffset)
+            }
         return { address in
-            for segment in segmentMappings where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.virtualMemorySize {
+            for segment in segmentMappings where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.fileSize {
                 let (fileOffset, overflows) = segment.fileOffset.addingReportingOverflow(address - segment.virtualMemoryAddress)
                 return overflows ? nil : Int(exactly: fileOffset)
             }

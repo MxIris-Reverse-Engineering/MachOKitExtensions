@@ -21,7 +21,7 @@ import OSToolbox
 
     private struct BuiltIndex: Sendable {
         let segmentRanges: [SegmentRangeEntry]
-        let prefixMaxUpperBounds: [UInt64]
+        let prefixMaximumUpperBounds: [UInt64]
         let executableRanges: [Range<UInt64>]
     }
 
@@ -117,7 +117,7 @@ import OSToolbox
             }
         }
         var probe = low - 1
-        while probe >= 0 && index.prefixMaxUpperBounds[probe] > address {
+        while probe >= 0 && index.prefixMaximumUpperBounds[probe] > address {
             if entries[probe].range.contains(address) {
                 return entries[probe].bundleIdentifier
             }
@@ -194,20 +194,20 @@ import OSToolbox
         }
 
         segmentRanges.sort { ($0.range.lowerBound, $0.range.upperBound) < ($1.range.lowerBound, $1.range.upperBound) }
-        var prefixMaxUpperBounds: [UInt64] = []
-        prefixMaxUpperBounds.reserveCapacity(segmentRanges.count)
+        var prefixMaximumUpperBounds: [UInt64] = []
+        prefixMaximumUpperBounds.reserveCapacity(segmentRanges.count)
         var runningMaximum: UInt64 = 0
         for entry in segmentRanges {
             if entry.range.upperBound > runningMaximum {
                 runningMaximum = entry.range.upperBound
             }
-            prefixMaxUpperBounds.append(runningMaximum)
+            prefixMaximumUpperBounds.append(runningMaximum)
         }
 
         let mergedExecutableRanges = Self.mergeRanges(rawExecutableRanges)
         let built = BuiltIndex(
             segmentRanges: segmentRanges,
-            prefixMaxUpperBounds: prefixMaxUpperBounds,
+            prefixMaximumUpperBounds: prefixMaximumUpperBounds,
             executableRanges: mergedExecutableRanges
         )
         return state.withLock { state in
