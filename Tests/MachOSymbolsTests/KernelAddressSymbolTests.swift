@@ -528,7 +528,7 @@ struct KernelAddressSymbolTests {
         #expect(kernel.resolveRebase(fileOffset: Int(Self.kernelRebaseSlotOffset + 8)) == nil)
 
         // Verify the outer fileset never expanded its full fixup map.
-        #expect(temporary.fileset.cached.storage.fixupPointersByOffset == nil)
+        #expect(!temporary.fileset.cached.storage.hasComputedFixupPointersByOffset)
 
         // Bit-47 PAC zeroing inside a high-half address with top 16 bits == 0xFFFF is restored.
         #expect(kernel.stripPointerTags(of: 0xFFFF_7E00_0701_0010) == Self.kernelVtableAddress)
