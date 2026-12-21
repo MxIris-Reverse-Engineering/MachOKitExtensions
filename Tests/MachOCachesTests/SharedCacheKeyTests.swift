@@ -59,6 +59,21 @@ struct SharedCacheKeyTests {
         #expect(SharedCacheKey(identifier: .dyldCacheImage(path: path, uuid: uuid, cacheUUID: UUID())) != SharedCacheKey(identifier: .uuidFile(path: path, uuid: uuid)), "an image read from a cache is never the extracted file of the same build")
     }
 
+    @Test func filesetImageKeysKeepEntriesAndKernelcacheBuildsApart() {
+        let firstFilesetUUID = UUID()
+        let secondFilesetUUID = UUID()
+        let kernelFirst = SharedCacheKey(identifier: .filesetImage(path: "com.apple.kernel", uuid: uuid, filesetUUID: firstFilesetUUID))
+        let kernelFirstAgain = SharedCacheKey(identifier: .filesetImage(path: "com.apple.kernel", uuid: uuid, filesetUUID: firstFilesetUUID))
+        let kernelSecond = SharedCacheKey(identifier: .filesetImage(path: "com.apple.kernel", uuid: uuid, filesetUUID: secondFilesetUUID))
+        let driverFirst = SharedCacheKey(identifier: .filesetImage(path: "com.apple.driver.Example", uuid: uuid, filesetUUID: firstFilesetUUID))
+
+        #expect(kernelFirst == kernelFirstAgain)
+        #expect(kernelFirst.hashValue == kernelFirstAgain.hashValue)
+        #expect(kernelFirst != kernelSecond)
+        #expect(kernelFirst != driverFirst)
+        #expect(kernelFirst != SharedCacheKey(identifier: .uuidFile(path: "com.apple.kernel", uuid: uuid)))
+    }
+
     @Test func imageKeysFollowTheBaseAddress() {
         let storage = UnsafeMutableRawPointer.allocate(byteCount: 16, alignment: 8)
         defer { storage.deallocate() }

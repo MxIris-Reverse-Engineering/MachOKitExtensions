@@ -60,6 +60,15 @@ final class MachOCacheStorage<Base: MachORepresentable>: Sendable {
         state.withLockUnchecked(body)
     }
 
+    var hasComputedFixupPointersByOffset: Bool {
+        withState { state in
+            if case .computed = state.fixupPointersByOffset {
+                return true
+            }
+            return false
+        }
+    }
+
     // MARK: - Memoization
 
     /// Returns the value cached at `keyPath`, computing and storing it on first

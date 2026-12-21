@@ -60,7 +60,8 @@ routing 有三个要求，正好是两个 store 在采集里不同的地方：�
 - 导入（`N_UNDF` 且 `N_EXT`，即 `isExternal`）永远不收。注意 `isExternal` 只指导入，导出的定义同样带 `N_EXT`。
 - 间接条目（`N_INDR`，即 `isIndirect`）也不收：它是逐个转出的别的镜像的符号，值是所代表名字在字符串表里的位置，不是本镜像的偏移。libc++ 就这样逐个转出 libc++abi 的 `std::exception` 成员；3.2.0 及以前收了它们，把 `std::exception::what()` 登记在字符串表的位置上，C++ 作用域树也因此凭空多出 libc++ 自己的 `std::exception`（RuntimeViewer 接入 C++ 对象时发现，测试 `IndirectSymbolEntryTests`、`IndirectSymbolEntryScopeTests`）。导出表里的转出项本来就没有偏移、不建行，与这里无关。
 - 调试条目（STABS）只占行：名字还没有行时建一个占位行，此后不改它的偏移、不登记到任何偏移。行序因此跟着调试映射走，也就是源码顺序。
-- 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件是文件偏移，cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
+- 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件与 fileset 子镜像里落盘字节是文件偏移，zerofill BSS 尾部保留原始虚拟地址以免与紧随其后的文件段碰撞；高半区内核 bit-63 地址按 `UInt64(bitPattern:)` 匹配段表；cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
+- fileset 子镜像的导出表偏移相对子镜像 `__TEXT` 起点（`preferredLoadAddress`），`SymbolSweep` 先加回 `__TEXT` 地址再经 `SymbolValueOffsetConverter` 归入规范化偏移。
 - 一个偏移可以有多行（别名、identical code folding），一行在一个偏移下只登记一次；判断不扫桶，靠「新铸的行号一定比已发出的都大」。
 - **同名多处定义**：链接后的镜像里 C 名字常常重名（不同目标文件里同名的 static 函数、`ltmp0`）。一个名字只有一行，偏移取最后一次出现，但每次出现的偏移都会登记这一行。所以不能用「行的偏移等于键」去判断一个键是不是规范化偏移——`.byOffsetWithSortedOffsets` 正是为此在登记时直接记下规范化偏移。
 - 导出表：每个条目都算「有导出信息」（不管 routing 收不收）；routing 收下的名字已有行就记导出位，没有行但有偏移就铸一行，铸不出或没有偏移（re-export）就记进 name-only 集合。`SymbolExportFacts.isExported` 因此是三态：没有导出信息时答 `nil`。
@@ -100,7 +101,7 @@ routing 有三个要求，正好是两个 store 在采集里不同的地方：�
 - **测试不要往共享注册表注册**：`SymbolLanguageRegistry.shared` 的登记撤不掉，而且会清空共享 store。本包的测试用独立的注册表实例和 `SymbolIndexStore(languageRegistry:)`（内部初始化方法）；替身语言在 `Tests/MachOSymbolsTests/StandInLanguages.swift`。
 - **比较语言要 import 定义它的模块**：`.swift` 在 MachOSwiftSection 的 `SwiftSymbols`，`.objectiveC` 在 MachOObjCSection。
 - **Swift 侧不要写裸的 `SymbolIndexStore`**：MachOSwiftSection 的 Swift store 叫 `SwiftSymbolIndexStore`，两者的查询方法同名，写错名字会悄悄编到 C/C++ store 上、查不到任何 Swift 名字。MachOSwiftSection 的 `SymbolIndexStoreNamingScanTests` 扫源码钉住。
-- **MachOKit 读不了内核文件的段地址**：`/System/Library/Kernels/kernel` 的地址在 `0xffffff80…`，超出 `Int`，读段地址时 trap。测试里「没有导出表」的样本因此用 SDK 的 `usr/lib/lazydylib1.o`。
+- **高半区内核段地址支持**：`MachOKit` 已提供无符号段地址访问（`unsignedVirtualMemoryAddress`），`SymbolValueOffsetConverter` 与 `address(forOffset:)` 也已支持 bit-63 置位的高半区内核与 `MH_FILESET` 子镜像（测试见 `KernelAddressSymbolTests`）。「没有导出表」的既有测试样本仍保留 SDK 的 `usr/lib/lazydylib1.o`。
 - **`MachOImage(name:)` 取文件名第一个点之前的部分**：libc++ 是 `"libc++"`，不是 `"libc++.1"`。
 - **`MachOKitExtensions` 模块不再导出 `MachOSymbols`**：这里的 `SymbolIndexStore`、`Symbol`（来自 `MachOResolving`）与 MachOKit 的 `Symbol` / `SymbolProtocol` 同名，再导出会让同时 import 两者的文件歧义。
 

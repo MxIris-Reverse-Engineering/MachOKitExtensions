@@ -76,6 +76,9 @@ import MachOKitExtensions
     /// wrapping arithmetic, which gives back the address with its top byte.
     private func rebaseTarget(ofSlotAtOffset offset: Int) -> UInt64? {
         guard let target = machO.resolveRebase(fileOffset: offset) else { return nil }
+        if machO.isLoadedFromFileset, let outerBase = machO.fileset?.preferredLoadAddress {
+            return outerBase &+ target
+        }
         let targetOffset = Int(truncatingIfNeeded: target)
         return machO.cache != nil ? addressSpace.address(forOffset: targetOffset) : addressSpace.address(forHeaderOffset: targetOffset)
     }

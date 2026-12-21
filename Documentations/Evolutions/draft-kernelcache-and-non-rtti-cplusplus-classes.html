@@ -180,7 +180,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
   <h1><span class="proposal-number">Draft</span> Kernelcache 解析与无 RTTI C++ 类恢复</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
+    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-12-21</dd></div>
     <div><dt>项目类型</dt><dd>库（跨三仓：MachOKit、MachOKitExtensions、MachOKernelCache）</dd></div>
     <div><dt>原文</dt><dd><code>draft-kernelcache-and-non-rtti-cplusplus-classes.md</code></dd></div>
@@ -213,9 +213,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="decide">
   <h2>审批与范围</h2>
   <div class="callout">
-    <p class="callout-title">待批准进入实现（Accepted）</p>
+    <p class="callout-title">实现进度（In Progress）</p>
     <ol>
-      <li>确认三仓职责边界、公开 API 签名与带验收的 8 步落地计划后，将提案置为 <code>Accepted</code> 并开始跨仓实现。</li>
+      <li>三仓核心功能、检查点 C1–C3 验收与多轮独立代码审查修复已完成，待终审归零后进入收尾流程。</li>
     </ol>
   </div>
   <div class="callout callout-note">
@@ -260,7 +260,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <rect class="box-added" x="757" y="46" width="212" height="72" rx="6"/>
     <text x="769" y="66">Integration/</text>
     <text class="caption" x="769" y="84">CPlusPlusClassStoreBridge</text>
-    <text class="caption" x="769" y="100">AutoRegister.c (constructor)</text>
+    <text class="caption" x="769" y="100">kernelcache_registration.c</text>
 
     <!-- Repo 2: MachOKitExtensions -->
     <rect class="group" x="15" y="168" width="970" height="156" rx="10"/>
@@ -384,7 +384,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <table>
     <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
     <tbody>
-      <tr><td><code>Sources/MachOKit/LoadCommand/FilesetEntryCommand.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>unsignedVirtualMemoryAddress</code>、<code>unsignedFileOffset</code></td><td>避免高半区 <code>vmaddr</code> 经 <code>numericCast</code> trap</td><td class="numeric">1</td></tr>
+      <tr><td><code>Sources/MachOKit/LoadCommand/{FilesetEntryCommand,SegmentCommand+UnsignedFields,SegmentCommand}.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>unsignedVirtualMemoryAddress</code>、<code>unsignedFileOffset</code> 与无符号段几何辅助</td><td>避免高半区 <code>vmaddr</code> 经 <code>numericCast</code> trap</td><td class="numeric">1</td></tr>
       <tr><td><code>Sources/MachOKit/LoadCommand/Model/Section+Data.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>data(in: MachOFile)</code> 改用无符号地址与区间</td><td>避免高半区内核 section 返回 <code>nil</code></td><td class="numeric">1</td></tr>
       <tr><td><code>Sources/MachOKit/Protocol/MachORepresentable.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>stripPointerTags(of:)</code> 保护高半区内核地址不被用户态掩码清零</td><td>修复内核地址 <code>fileOffset(of:)</code> 错配</td><td class="numeric">1</td></tr>
       <tr><td><code>Sources/MachOKit/MachOFile.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>headerStartOffsetInFileset</code>、<code>isLoadedFromFileset</code>、<code>fileset</code> 及构造器；子镜像 rebase 委派父 fileset</td><td>匹配 fileset 子镜像头在子偏移、段/符号相对外层 0 的布局</td><td class="numeric">2</td></tr>
@@ -404,12 +404,12 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
       <tr><td><code>Sources/Core/MachOKitExtensions/MachORepresentableWithCache.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>MachOTargetIdentifier</code> 新增 <code>.filesetImage</code>；<code>address(forOffset:)</code> 经段表换算高半区与 fileset 地址</td><td>防 345 个子镜像撞缓存键，修复 <code>text64.virtualMemoryAddress</code> trap 与非连续段错位</td><td class="numeric">3</td></tr>
       <tr><td><code>Sources/Core/MachOKitExtensions/MachORepresentableWithCache+.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>同步保护内核高半区 <code>vmaddrMask</code></td><td>消除重复掩码截断</td><td class="numeric">3</td></tr>
       <tr><td><code>Sources/Images/MachOCaches/SharedCacheKey.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>hash(into:)</code> 新增 <code>.filesetImage</code> 分支</td><td>保持 <code>SharedCache</code> 低碰撞哈希</td><td class="numeric">3</td></tr>
-      <tr><td><code>Sources/Core/MachOKitExtensions/MachOFile+.swift</code> &amp; <code>MachOCached+ChainedFixups.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>fileset 子镜像 <code>resolveRebase(fileOffset:)</code> 按页查父 fileset</td><td>防止触发百万级全局字典分配</td><td class="numeric">3</td></tr>
-      <tr><td><code>Sources/Symbols/MachOSymbols/SymbolValueOffsetConverter.swift</code> &amp; <code>SymbolSweep.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>用 <code>UInt64(bitPattern: Int64(value))</code> 替代 <code>value &gt;= 0</code>；修正 fileset export trie 偏移</td><td>让 40 万+ 内核符号正确归入文件偏移索引</td><td class="numeric">3</td></tr>
-      <tr><td><code>Sources/Analysis/MachOAddressResolution/ImageAddressSpace.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>address(forSymbolValue:)</code> 兼容 bit 63 = 1；分离可执行段 <code>executableRanges</code>（含 <code>__TEXT_EXEC</code> / <code>__KLD</code>）</td><td>内核代码段不在 <code>__TEXT</code></td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/Core/MachOKitExtensions/{MachOFile+,Cached/MachOCached+ChainedFixups,Cached/MachOCacheStorage}.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>fileset 外层与子镜像 <code>resolveRebase(fileOffset:)</code> 按页解析不建全局字典</td><td>防止触发百万级全局字典分配</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Symbols/MachOSymbols/SymbolValueOffsetConverter.swift</code> &amp; <code>SymbolSweep.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>用 <code>UInt64(bitPattern: Int64(value))</code> 替代 <code>value &gt;= 0</code>（BSS 尾部保留原地址防与后续段碰撞）；修正 fileset export trie 偏移</td><td>让 40 万+ 内核符号正确归入索引</td><td class="numeric">3</td></tr>
+      <tr><td><code>Sources/Analysis/MachOAddressResolution/{ImageAddressSpace,SlotResolver}.swift</code></td><td><span class="tag tag-changed">修改</span></td><td><code>address(forSymbolValue:)</code> 兼容 bit 63 = 1；分离可执行段 <code>executableRanges</code>（含 <code>__TEXT_EXEC</code> / <code>__KLD</code>）；<code>SlotResolver</code> 支持 fileset rebase</td><td>内核代码段不在 <code>__TEXT</code> 且子镜像 rebase 相对外层基址</td><td class="numeric">4</td></tr>
       <tr><td><code>Sources/Analysis/MachOAddressResolution/FilesetImageLocator.swift</code></td><td><span class="tag tag-added">新增</span></td><td>按 fileset 子镜像段表建二分索引，提供地址与 bundle ID 查找</td><td>支撑跨 kext 数据与代码归属</td><td class="numeric">4</td></tr>
-      <tr><td><code>Sources/Analysis/ARM64InstructionDecoding/ARM64InstructionWord.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>moveWideImmediate</code>、<code>moveRegister</code>、<code>orrImmediate</code>、64 位 <code>store</code></td><td>供 <code>MachOKernelCache</code> 零 Capstone 追踪构造器与 <code>metaVtable</code></td><td class="numeric">4</td></tr>
-      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/RuntimeTypeInformation/ImagePointerSlots.swift</code> &amp; <code>BaseClassLocator.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>去掉 <code>Int(exactly:)</code>，按数据段页区间解父 fileset 指针；<code>BaseClassLocator</code> 接入 <code>FilesetImageLocator</code></td><td>让虚表扫描与跨镜像补名支持 fileset</td><td class="numeric">5</td></tr>
+      <tr><td><code>Sources/Analysis/ARM64InstructionDecoding/ARM64InstructionWord.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>moveWideImmediate</code>、<code>moveRegisterAnyWidth</code>、<code>orrImmediate</code>、64 位 <code>store</code></td><td>供 <code>MachOKernelCache</code> 零 Capstone 追踪构造器与 <code>metaVtable</code></td><td class="numeric">4</td></tr>
+      <tr><td><code>Sources/Symbols/CPlusPlusSymbols/RuntimeTypeInformation/{ImagePointerSlots,BaseClassLocator,RuntimeLibraryMarkers}.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>去掉 <code>Int(exactly:)</code>，按数据段页区间解父 fileset 指针并跳过外层/无标记 RTTI 扫描；<code>BaseClassLocator</code> 接入 <code>FilesetImageLocator</code></td><td>让虚表扫描与跨镜像补名支持 fileset 且零全量展开</td><td class="numeric">5</td></tr>
       <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClass.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>纯增量新增 <code>MetadataKind</code>、<code>metadataKind</code> 与 <code>instanceSize: Int?</code></td><td>3.x 零破坏承载无 RTTI 与 IOKit 元信息</td><td class="numeric">5</td></tr>
       <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassProviderRegistry.swift</code></td><td><span class="tag tag-added">新增</span></td><td>新增线程安全注册表（带 <code>generation</code>）、<code>CPlusPlusClassProviding</code> 与 <code>CPlusPlusSupplementalClass</code></td><td>供外部库无侵入注入无 RTTI 类与虚表</td><td class="numeric">5</td></tr>
       <tr><td><code>Sources/Symbols/CPlusPlusSymbols/CPlusPlusClassIndexStore.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>监听 <code>generation</code> 并合并外部提供者类记录，复用 <code>ClassResolver</code> 补名</td><td>统一消费入口</td><td class="numeric">5</td></tr>
@@ -426,9 +426,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
       <tr><td><code>Package.swift</code></td><td><span class="tag tag-added">新增</span></td><td>Swift 6.2 + upcoming features，仅 Apple 平台，product <code>MachOKernelCache</code> + 内部 C target <code>MachOKernelCacheAutoRegistration</code></td><td>独立私有库供 <code>RuntimeViewer</code> 与 <code>Machina</code> 接入</td><td class="numeric">6</td></tr>
       <tr><td><code>Sources/MachOKernelCache/Container/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>ASN1DERReader</code>、<code>IMG4Parser</code>、<code>LZFSEDecompressor</code>、<code>LZSSDecompressor</code>、<code>KernelCacheContainer</code>、<code>KernelCacheError</code></td><td>解包 IMG4/IM4P（含 <code>KBAG</code> 加密检测）并缓存解压后 <code>mmap</code></td><td class="numeric">6</td></tr>
       <tr><td><code>Sources/MachOKernelCache/Model/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>KernelCache</code>、<code>KernelCacheEntry</code></td><td>统一封装 <code>MH_FILESET</code>、独立内核与独立 kext</td><td class="numeric">6</td></tr>
-      <tr><td><code>Sources/MachOKernelCache/Analysis/{ARM64MiniEmulator,OSMetaClassScanner}.swift</code></td><td><span class="tag tag-added">新增</span></td><td>定位双构造器（符号 + stripped 回退）、局部追踪还原类名/父类/<code>instanceSize</code>/<code>metaVtable</code></td><td>在无 RTTI 与 stripped 内核上还原 IOKit 继承树</td><td class="numeric">7</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Analysis/{KernelMemoryReader,ARM64MiniEmulator,OSMetaClassScanner}.swift</code></td><td><span class="tag tag-added">新增</span></td><td>高半地址内存读、定位双构造器（符号 + 独立 kext 外部 bind + stripped 回退）、局部追踪还原类名/父类/<code>instanceSize</code>/<code>metaVtable</code></td><td>在无 RTTI、独立 kext 与 stripped 内核上还原 IOKit 继承树</td><td class="numeric">7</td></tr>
       <tr><td><code>Sources/MachOKernelCache/Analysis/{KernelVirtualTableScanner,IOKitClass,IOKitClassIndexStore}.swift</code></td><td><span class="tag tag-added">新增</span></td><td>动态 <code>getMetaClass()</code> 反查主虚表 + 非 <code>OSObject</code> 有符号 <code>__ZTV</code> + 强类型 store</td><td>覆盖全部 8,200+ 内核虚表与强类型查询</td><td class="numeric">8</td></tr>
-      <tr><td><code>Sources/MachOKernelCache/Integration/CPlusPlusClassStoreBridge.swift</code> &amp; <code>AutoRegister.c</code></td><td><span class="tag tag-added">新增</span></td><td>实现 <code>CPlusPlusClassProviding</code>（保留业务类与 <code>Foo::MetaClass</code>）+ 自动与显式注册</td><td>零接线向 <code>CPlusPlusClassIndexStore</code> 注入内核类</td><td class="numeric">8</td></tr>
+      <tr><td><code>Sources/MachOKernelCache/Integration/CPlusPlusClassStoreBridge.swift</code> &amp; <code>Sources/MachOKernelCacheAutoRegistration/{kernelcache_registration.c,include/kernelcache_registration.h}</code></td><td><span class="tag tag-added">新增</span></td><td>实现 <code>CPlusPlusClassProviding</code>（保留业务类与 <code>Foo::MetaClass</code>）+ 自动与显式注册</td><td>零接线向 <code>CPlusPlusClassIndexStore</code> 注入内核类</td><td class="numeric">8</td></tr>
       <tr><td><code>Tests/MachOKernelCacheTests/*</code></td><td><span class="tag tag-added">新增</span></td><td><code>ContainerTests</code>、<code>SyntheticIOKitTests</code>、<code>SystemKernelCacheCensusTests</code></td><td>覆盖容器、合成指令与本机 macOS 27 实机普查</td><td class="numeric">6, 7, 8</td></tr>
     </tbody>
   </table>
@@ -592,7 +592,52 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="results">
   <h2>实测结果</h2>
-  <p>实现后填写。</p>
+  <p>以下数据在 <code>JH's Mac Studio Ultra</code>（M3 Ultra，macOS 27.2）上以 Debug 配置运行 <code>MachOKernelCacheTests</code>（18/18 全部通过）实测采集：</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>样本</th>
+        <th class="numeric">镜像数</th>
+        <th class="numeric">IOKit 类（vs <code>gMetaClass</code>）</th>
+        <th class="numeric">主虚表</th>
+        <th class="numeric">元类虚表</th>
+        <th class="numeric">非 <code>OSObject</code> 虚表</th>
+        <th class="numeric">纯虚槽位</th>
+        <th class="numeric">耗时（Debug）</th>
+        <th class="numeric">峰值 RSS</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>macOS 27 Preboot <code>kernelcache</code>（IMG4/LZFSE <code>MH_FILESET</code>）</td>
+        <td class="numeric">355</td>
+        <td class="numeric"><strong>3,826</strong> / 3,836（<strong>99.74%</strong>）</td>
+        <td class="numeric"><strong>3,800</strong>（99.32%）</td>
+        <td class="numeric"><strong>3,824</strong>（99.95%）</td>
+        <td class="numeric"><strong>843</strong></td>
+        <td class="numeric"><strong>4,170</strong></td>
+        <td class="numeric">开包复用 0.002s（首次 0.147s）；全量 19.42s</td>
+        <td class="numeric"><strong>276 MB</strong></td>
+      </tr>
+      <tr>
+        <td><code>/System/Library/Kernels/kernel.release.t6000</code>（独立 arm64e）</td>
+        <td class="numeric">1</td>
+        <td class="numeric"><strong>155</strong></td>
+        <td class="numeric"><strong>155</strong>（100%）</td>
+        <td class="numeric">—</td>
+        <td class="numeric"><strong>1</strong></td>
+        <td class="numeric">—</td>
+        <td class="numeric">1.47s</td>
+        <td class="numeric">同进程内测</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <ul>
+    <li><strong>跨 kext 虚函数命名（<code>com.apple.iokit.IOSurface</code> &rarr; <code>com.apple.kernel</code>）</strong>：<code>IOSurfaceRoot</code> 识别父类 <code>IOService</code>，主虚表 <strong>272</strong> 槽自动补全 <strong>262</strong> 继承槽 + <strong>10</strong> 覆写槽；<code>IOSurfaceRoot::MetaClass</code> 跨镜像关联至 <code>com.apple.kernel</code> 的 <code>OSMetaClass</code>（<code>__ZTV11OSMetaClass</code>）并命名继承/覆写虚函数。</li>
+    <li><strong>自动注册与低内存占用</strong>：链接 <code>MachOKernelCache</code> 自动注册至 <code>CPlusPlusClassProviderRegistry.shared</code>；外层与子镜像均按页区间解析 chained fixups 且 355 镜像共享单个 <code>FilesetImageLocator</code>，完整测试进程峰值 RSS 为 <strong>276 MB</strong>；同时在实机 <code>kernel.release.t6000</code> 上验证了零填充 BSS 符号（<code>__ZN7OSArray10gMetaClassE</code>）与 <code>__HIBDATA</code> 链式修正的文件偏移解析。</li>
+  </ul>
 </section>
 
 <section id="follow-ups">

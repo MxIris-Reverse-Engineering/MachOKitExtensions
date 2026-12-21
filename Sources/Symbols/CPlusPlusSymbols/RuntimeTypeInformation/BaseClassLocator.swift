@@ -3,6 +3,7 @@ import MachOKit
 import MachOKitExtensions
 import MachODependencies
 @_spi(Internals) import MachOAddressResolution
+@_spi(Internals) import MachOSymbols
 import OSToolbox
 
 /// Finds what an image refers to in other images: the image and offset of a
@@ -24,6 +25,7 @@ final class BaseClassLocator: Sendable {
     /// What the locator learns as it goes, behind one lock.
     private struct State {
         var cacheImageLocatorsByCachePath: [String: CacheImageLocator] = [:]
+        var filesetImageLocatorsByFilesetPath: [String: FilesetImageLocator] = [:]
         var codeRangesByImagePath: [String: Range<UInt64>?] = [:]
         var textAddressesByInstallNameByCachePath: [String: [String: UInt64]] = [:]
         /// Cache images by a data address looked for in them; `nil` for an
@@ -41,7 +43,7 @@ final class BaseClassLocator: Sendable {
     /// `dependencySearchPaths` locates its libraries — by default the paths
     /// inferred from where it sits, and this Mac's dyld shared cache.
     init(root: IndexedImage, dependencySearchPaths: [DependencySearchPath]?) {
-        if case .file(let file) = root, file.cache == nil {
+        if case .file(let file) = root, file.cache == nil, !file.isLoadedFromFileset, file.header.fileType != .fileset {
             let searchPaths = dependencySearchPaths ?? DependencySearchPath.inferred(forRoot: file) + [.systemDyldSharedCache]
             fileLocator = FileDependencyLocator(
                 searchPaths: searchPaths,
@@ -126,6 +128,14 @@ final class BaseClassLocator: Sendable {
     func image(containing address: UInt64, from image: IndexedImage) -> (image: IndexedImage, offset: Int)? {
         switch image {
         case .file(let file):
+            if let filesetLocator = filesetImageLocator(for: file) {
+                guard let other = filesetLocator.image(containing: address) else {
+                    return nil
+                }
+                let converter = SymbolValueOffsetConverter(for: other)
+                let offset = converter.offset(forSymbolValue: Int(bitPattern: UInt(truncatingIfNeeded: address)))
+                return (.file(other), offset)
+            }
             guard let cacheImageLocator = cacheImageLocator(for: file),
                   let other = cacheImageLocator.image(containing: address),
                   let cache = other.cache else {
@@ -148,14 +158,19 @@ final class BaseClassLocator: Sendable {
     func isCode(_ address: UInt64, from image: IndexedImage) -> Bool {
         switch image {
         case .file(let file):
+            if let filesetLocator = filesetImageLocator(for: file) {
+                return filesetLocator.isCode(address)
+            }
             guard let cacheImageLocator = cacheImageLocator(for: file),
                   let path = cacheImageLocator.imagePath(containing: address) else {
                 return false
             }
             return codeRange(forImagePath: path) {
                 cacheImageLocator.image(containing: address).flatMap { other in
-                    other.segments.first { $0.segmentName == "__TEXT" }.map {
-                        UInt64($0.virtualMemoryAddress) ..< UInt64($0.virtualMemoryAddress) + UInt64($0.virtualMemorySize)
+                    other.segments.first { $0.segmentName == "__TEXT" }.flatMap { segment in
+                        let start = segment.unsignedVirtualMemoryAddress
+                        guard case (let end, false) = start.addingReportingOverflow(segment.unsignedVirtualMemorySize) else { return nil }
+                        return start ..< end
                     }
                 }
             }?.contains(address) ?? false
@@ -163,7 +178,10 @@ final class BaseClassLocator: Sendable {
             #if canImport(Darwin)
             guard let (other, headerAddress) = Self.processImage(containing: address) else { return false }
             return codeRange(forImagePath: other.imagePath) {
-                other.segments.first { $0.segmentName == "__TEXT" }.map { headerAddress ..< headerAddress + UInt64($0.virtualMemorySize) }
+                other.segments.first { $0.segmentName == "__TEXT" }.flatMap { segment in
+                    guard case (let end, false) = headerAddress.addingReportingOverflow(segment.unsignedVirtualMemorySize) else { return nil }
+                    return headerAddress ..< end
+                }
             }?.contains(address) ?? false
             #else
             return false
@@ -197,6 +215,25 @@ final class BaseClassLocator: Sendable {
             }
         }
         return nil
+    }
+
+    private func filesetImageLocator(for file: MachOFile) -> FilesetImageLocator? {
+        guard file.isLoadedFromFileset || file.header.fileType == .fileset else { return nil }
+        let filesetPath = (file.fileset ?? file).url.path
+        let storedLocator = state.withLock { state in
+            state.filesetImageLocatorsByFilesetPath[filesetPath]
+        }
+        if let storedLocator {
+            return storedLocator
+        }
+        guard let created = FilesetImageLocator(filesetOf: file) else { return nil }
+        return state.withLock { state in
+            if let existing = state.filesetImageLocatorsByFilesetPath[filesetPath] {
+                return existing
+            }
+            state.filesetImageLocatorsByFilesetPath[filesetPath] = created
+            return created
+        }
     }
 
     private func cacheImageLocator(for file: MachOFile) -> CacheImageLocator? {
@@ -253,8 +290,9 @@ final class BaseClassLocator: Sendable {
         state.withLock { state in
             guard state.imagePathsWithKnownSegments.insert(library.imagePath).inserted else { return }
             for segment in library.segments where segment.segmentName != "__LINKEDIT" && segment.segmentName != "__TEXT" {
-                let start = UInt64(segment.virtualMemoryAddress)
-                state.knownSegmentRanges.append((start ..< start + UInt64(segment.virtualMemorySize), library))
+                let start = segment.unsignedVirtualMemoryAddress
+                guard case (let end, false) = start.addingReportingOverflow(segment.unsignedVirtualMemorySize) else { continue }
+                state.knownSegmentRanges.append((start ..< end, library))
             }
         }
     }
@@ -264,8 +302,8 @@ final class BaseClassLocator: Sendable {
     private static func segments(of file: MachOFile, contain address: UInt64) -> Bool {
         file.segments.contains { segment in
             segment.segmentName != "__LINKEDIT"
-                && address >= UInt64(segment.virtualMemoryAddress)
-                && address - UInt64(segment.virtualMemoryAddress) < UInt64(segment.virtualMemorySize)
+                && address >= segment.unsignedVirtualMemoryAddress
+                && address - segment.unsignedVirtualMemoryAddress < segment.unsignedVirtualMemorySize
         }
     }
 

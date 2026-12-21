@@ -40,6 +40,12 @@ extension MachOCached where Base == MachOFile {
         if base.isLoadedFromDyldCache, let cache = base.cache {
             return cache.resolveRebase(at: offset)
         }
+        if base.isLoadedFromFileset, let fileset = base.fileset {
+            return fileset.resolveRebase(at: offset)
+        }
+        if base.header.fileType == .fileset {
+            return base.resolveRebase(at: offset)
+        }
         guard let pointer = fixupPointer(at: Int(offset)),
               pointer.fixupInfo.rebase != nil else {
             return nil
@@ -54,6 +60,12 @@ extension MachOCached where Base == MachOFile {
         if base.isLoadedFromDyldCache, let cache = base.cache {
             return cache.resolveOptionalRebase(at: offset)
         }
+        if base.isLoadedFromFileset, let fileset = base.fileset {
+            return fileset.resolveOptionalRebase(at: offset)
+        }
+        if base.header.fileType == .fileset {
+            return base.resolveOptionalRebase(at: offset)
+        }
         guard let pointer = fixupPointer(at: Int(offset)),
               let rebase = pointer.fixupInfo.rebase,
               let rebaseTargetOffset = pointer.rebaseTargetRuntimeOffset(for: base),
@@ -65,6 +77,9 @@ extension MachOCached where Base == MachOFile {
 
     /// Cached equivalent of `MachOFile.resolveBind(at:)`.
     public func resolveBind(at offset: UInt64) -> (DyldChainedImport, addend: UInt64)? {
+        if base.isLoadedFromFileset || base.header.fileType == .fileset {
+            return nil
+        }
         guard let pointer = fixupPointer(at: Int(offset)),
               pointer.fixupInfo.bind != nil,
               let (ordinal, addend) = pointer.bindOrdinalAndAddend(for: base) else {

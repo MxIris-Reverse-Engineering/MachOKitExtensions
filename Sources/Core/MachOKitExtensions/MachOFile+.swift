@@ -85,6 +85,27 @@ extension MachOFile {
             return nil
         }
 
+        if isLoadedFromFileset, let fileset {
+            // Walk only the single page holding `offset` in the outer fileset
+            // instead of expanding the entire fileset's million-entry fixup map.
+            if let resolved = fileset.resolveOptionalRebase(at: offset) {
+                cached.storage.memoize(resolved, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
+                return resolved
+            }
+            return nil
+        }
+
+        if header.fileType == .fileset {
+            // Outer MH_FILESET images carry over a million chained fixup pointers;
+            // walk only the single page holding `offset` directly without
+            // materializing `cached.fixupPointers`.
+            if let resolved = resolveOptionalRebase(at: offset) {
+                cached.storage.memoize(resolved, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
+                return resolved
+            }
+            return nil
+        }
+
         guard cached.dyldChainedFixups != nil else {
             // Legacy binaries (deployment target < macOS 12 / iOS 16) carry
             // no chained fixups; their rebased slots are listed only by the
@@ -219,7 +240,7 @@ extension MachOFile {
     // A resolved slot is remembered in the file's cache storage, which grows
     // in place and is safe to share between threads.
     public func resolveBind(fileOffset: Int) -> String? {
-        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return nil }
+        guard !isLoadedFromDyldCache, !isLoadedFromFileset, header.fileType != .fileset, fileOffset >= 0 else { return nil }
 
         let offset = UInt64(fileOffset)
         let cached = self.cached
@@ -260,7 +281,7 @@ extension MachOFile {
     ///   answers in — or `nil` when the slot holds no bind, binds into another
     ///   image, or names a symbol this image does not export.
     public func resolveSelfBind(fileOffset: Int) -> UInt64? {
-        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return nil }
+        guard !isLoadedFromDyldCache, !isLoadedFromFileset, header.fileType != .fileset, fileOffset >= 0 else { return nil }
 
         let offset = UInt64(fileOffset)
         let symbolName: String
@@ -447,7 +468,7 @@ extension MachOFile {
     // - Returns: A `Bool` indicating whether the specified offset represents a bind operation.
 
     public func isBind(fileOffset: Int) -> Bool {
-        guard !isLoadedFromDyldCache, fileOffset >= 0 else { return false }
+        guard !isLoadedFromDyldCache, !isLoadedFromFileset, header.fileType != .fileset, fileOffset >= 0 else { return false }
         return isBind(fileOffset)
     }
 
@@ -455,7 +476,7 @@ extension MachOFile {
         // Same source split as `resolveBind(fileOffset:)`: chained fixups
         // when present, else the LC_DYLD_INFO(_ONLY) opcode-stream index —
         // the two public APIs must answer identically for the same slot.
-        guard offset >= 0 else { return false }
+        guard !isLoadedFromFileset, header.fileType != .fileset, offset >= 0 else { return false }
         let cached = self.cached
         if cached.dyldChainedFixups != nil {
             return cached.resolveBind(at: numericCast(offset)) != nil

@@ -42,18 +42,30 @@ import OSToolbox
 /// `Sendable`: an index is immutable once built, and the caches lock
 /// themselves.
 public final class CPlusPlusClassIndexStore: Sendable {
-    public static let shared = CPlusPlusClassIndexStore(symbolStore: .shared)
+    public static let shared = CPlusPlusClassIndexStore(symbolStore: .shared, providerRegistry: .shared)
 
     private let cache = SharedCache<Storage>(evictionGroup: .cPlusPlusClassStore)
 
     /// Where slot implementations and typeinfos find their C++ symbols.
     private let symbolStore: CPlusPlusSymbolIndexStore
 
+    /// External class providers consulted alongside standard RTTI scanning.
+    private let providerRegistry: CPlusPlusClassProviderRegistry
+
+    /// The registry generation every index in the cache was built at or after.
+    private let observedProviderGeneration = Mutex(0)
+
     private let locators = LocatorCache()
 
-    /// A store of its own — for tests; everything else uses ``shared``.
-    init(symbolStore: CPlusPlusSymbolIndexStore) {
+    /// Creates a store reading symbols from `symbolStore` and supplemental
+    /// non-RTTI classes from `providerRegistry`. Use ``shared`` in production;
+    /// pass an isolated registry for tests.
+    public init(
+        symbolStore: CPlusPlusSymbolIndexStore = .shared,
+        providerRegistry: CPlusPlusClassProviderRegistry = .shared
+    ) {
         self.symbolStore = symbolStore
+        self.providerRegistry = providerRegistry
     }
 
     /// Every class with a typeinfo in the image, ascending by qualified name.
@@ -110,13 +122,57 @@ public final class CPlusPlusClassIndexStore: Sendable {
     }
 
     /// Drops the image's index; the next query builds it again.
+    ///
+    /// For images inside an `MH_FILESET`, all sibling entries share a single
+    /// cross-image locator; the shared locator is automatically released once
+    /// the last active child entry of that fileset is removed, or immediately
+    /// when `remove(for:)` is called with the outer fileset `MachOFile`.
     public func remove(for machO: some MachORepresentableWithCache) {
         cache.remove(for: machO)
+        if let image = IndexedImage(machO) {
+            locators.remove(for: image)
+        }
     }
 
     func storage(in machO: some MachORepresentableWithCache) -> Storage? {
-        cache.storage(in: machO) { machO in
-            IndexedImage(machO).map { Storage(image: $0, symbolStore: symbolStore) }
+        let generation = providerRegistry.generation
+        dropIndexesBuiltBefore(generation: generation)
+        guard let storage = cache.storage(in: machO, buildUsing: { machO in
+            IndexedImage(machO).map { image in
+                let locator = locators.locator(for: image, dependencySearchPaths: [])
+                return Storage(
+                    image: image,
+                    symbolStore: symbolStore,
+                    locator: locator,
+                    providerSnapshot: providerRegistry.snapshot()
+                )
+            }
+        }) else {
+            return nil
+        }
+        guard storage.providerGeneration < generation else { return storage }
+        cache.remove(for: machO)
+        return cache.storage(in: machO) { machO in
+            IndexedImage(machO).map { image in
+                let locator = locators.locator(for: image, dependencySearchPaths: [])
+                return Storage(
+                    image: image,
+                    symbolStore: symbolStore,
+                    locator: locator,
+                    providerSnapshot: providerRegistry.snapshot()
+                )
+            }
+        }
+    }
+
+    private func dropIndexesBuiltBefore(generation: Int) {
+        let isNewGeneration = observedProviderGeneration.withLock { observedGeneration in
+            guard generation > observedGeneration else { return false }
+            observedGeneration = generation
+            return true
+        }
+        if isNewGeneration {
+            cache.removeAll()
         }
     }
 
@@ -190,22 +246,41 @@ extension CPlusPlusClassIndexStore {
         let classIndexByTypeInfoOffset: [Int: Int]
         /// For each class, the classes of the image deriving directly from it.
         let derivedClassIndices: [[Int]]
+        /// The provider registry generation this storage was built with.
+        let providerGeneration: Int
 
-        init(image: IndexedImage, symbolStore: CPlusPlusSymbolIndexStore) {
+        init(
+            image: IndexedImage,
+            symbolStore: CPlusPlusSymbolIndexStore,
+            locator: BaseClassLocator,
+            providerSnapshot: CPlusPlusClassProviderRegistry.Snapshot
+        ) {
+            self.providerGeneration = providerSnapshot.generation
             let machO = image.representable
             let slots = ImagePointerSlots(image: image)
-            let locator = BaseClassLocator(root: image, dependencySearchPaths: [])
             let cacheImageLocator: CacheImageLocator? = if case .file(let file) = image, file.cache != nil {
                 CacheImageLocator(cacheOf: file)
             } else {
                 nil
             }
             let markers = RuntimeLibraryMarkers(for: image, cacheImageLocator: cacheImageLocator)
-            let typeInfos = TypeInfoScanner.scan(slots, markers: markers)
-            let tableScanner = VirtualTableScanner(slots: slots, markers: markers) { address in
-                locator.isCode(address, from: image)
+            let isOuterFilesetContainer: Bool = if case .file(let file) = image, file.header.fileType == .fileset {
+                true
+            } else {
+                false
             }
-            let groupsByTypeInfo = tableScanner.scan(typeInfos: typeInfos)
+            let typeInfos: [TypeInfoRecord]
+            let groupsByTypeInfo: [Int: [[VirtualTableRecord]]]
+            if isOuterFilesetContainer || (slots.isFilesetImage && !markers.hasAddressOrInternalClassTypeInfoMarkers) {
+                typeInfos = []
+                groupsByTypeInfo = [:]
+            } else {
+                typeInfos = TypeInfoScanner.scan(slots, markers: markers)
+                let tableScanner = VirtualTableScanner(slots: slots, markers: markers) { address in
+                    locator.isCode(address, from: image)
+                }
+                groupsByTypeInfo = tableScanner.scan(typeInfos: typeInfos)
+            }
 
             var demangler = CPlusPlusDemangler()
             var mangledNamesByLocalOffset: [Int: String] = [:]
@@ -285,6 +360,109 @@ extension CPlusPlusClassIndexStore {
                 )
                 records.append(ClassRecord(value: value, bases: baseEntries, virtualTables: virtualTables))
             }
+
+            if !providerSnapshot.providers.isEmpty {
+                var recordIndexByQualifiedName: [String: Int] = [:]
+                recordIndexByQualifiedName.reserveCapacity(records.count)
+                for (index, record) in records.enumerated() where recordIndexByQualifiedName[record.value.qualifiedName] == nil {
+                    recordIndexByQualifiedName[record.value.qualifiedName] = index
+                }
+
+                for provider in providerSnapshot.providers {
+                    let supplementalClasses = provider.supplementalClasses(in: machO, symbolStore: symbolStore)
+                    for supplemental in supplementalClasses {
+                        let supplementalTables = supplemental.virtualTables.map { table in
+                            VirtualTableRecord(
+                                addressPointOffset: table.addressPointOffset,
+                                offsetToTop: table.offsetToTop,
+                                slots: table.slots.map(VirtualSlotRecord.init)
+                            )
+                        }
+                        if let existingIndex = recordIndexByQualifiedName[supplemental.qualifiedName] {
+                            let existing = records[existingIndex]
+                            let mergedTables = existing.virtualTables.isEmpty ? supplementalTables : existing.virtualTables
+                            let mergedInstanceSize = existing.value.instanceSize ?? supplemental.instanceSize
+                            if mergedTables.count != existing.virtualTables.count || mergedInstanceSize != existing.value.instanceSize {
+                                let enrichedValue = CPlusPlusClass(
+                                    qualifiedName: existing.value.qualifiedName,
+                                    scopePath: existing.value.scopePath,
+                                    baseName: existing.value.baseName,
+                                    mangledTypeName: existing.value.mangledTypeName,
+                                    typeInfoOffset: existing.value.typeInfoOffset,
+                                    bases: existing.value.bases,
+                                    inheritanceShape: existing.value.inheritanceShape,
+                                    hasVirtualTable: !mergedTables.isEmpty,
+                                    hasTypeInfoSymbol: existing.value.hasTypeInfoSymbol,
+                                    hasUniqueTypeInfo: existing.value.hasUniqueTypeInfo,
+                                    metadataKind: existing.value.metadataKind,
+                                    instanceSize: mergedInstanceSize
+                                )
+                                records[existingIndex] = ClassRecord(
+                                    value: enrichedValue,
+                                    bases: existing.bases,
+                                    virtualTables: mergedTables
+                                )
+                            }
+                            continue
+                        }
+
+                        var bases: [CPlusPlusClass.Base] = []
+                        var baseEntries: [BaseEntry] = []
+                        bases.reserveCapacity(supplemental.bases.count)
+                        baseEntries.reserveCapacity(supplemental.bases.count)
+                        for base in supplemental.bases {
+                            let reference: TypeInfoReference
+                            let baseLocation: CPlusPlusClass.Location
+                            switch base.target {
+                            case .sameImage(let offset):
+                                reference = .local(offset: offset)
+                                baseLocation = .sameImage(typeInfoOffset: offset)
+                            case .externalAddress(let address):
+                                reference = .address(address)
+                                baseLocation = .otherImage(installName: locator.locate(reference, from: image)?.image.imagePath)
+                            case .unresolved(let installName):
+                                reference = .boundSymbol(name: "__ZTI" + base.mangledTypeName, installName: installName)
+                                baseLocation = .otherImage(installName: installName)
+                            }
+                            bases.append(CPlusPlusClass.Base(
+                                qualifiedName: base.qualifiedName,
+                                mangledTypeName: base.mangledTypeName,
+                                isVirtual: base.isVirtual,
+                                isPublic: base.isPublic,
+                                offset: base.offset,
+                                location: baseLocation
+                            ))
+                            baseEntries.append(BaseEntry(
+                                reference: reference,
+                                isVirtual: base.isVirtual,
+                                offset: base.offset
+                            ))
+                        }
+
+                        let value = CPlusPlusClass(
+                            qualifiedName: supplemental.qualifiedName,
+                            scopePath: supplemental.scopePath,
+                            baseName: supplemental.baseName,
+                            mangledTypeName: supplemental.mangledTypeName,
+                            typeInfoOffset: supplemental.primaryOffset,
+                            bases: bases,
+                            inheritanceShape: [],
+                            hasVirtualTable: !supplementalTables.isEmpty,
+                            hasTypeInfoSymbol: supplemental.hasTypeInfoSymbol,
+                            hasUniqueTypeInfo: supplemental.hasUniqueTypeInfo,
+                            metadataKind: supplemental.metadataKind,
+                            instanceSize: supplemental.instanceSize
+                        )
+                        recordIndexByQualifiedName[supplemental.qualifiedName] = records.count
+                        records.append(ClassRecord(
+                            value: value,
+                            bases: baseEntries,
+                            virtualTables: supplementalTables
+                        ))
+                    }
+                }
+            }
+
             records.sort { ($0.value.qualifiedName, $0.value.typeInfoOffset) < ($1.value.qualifiedName, $1.value.typeInfoOffset) }
 
             var classIndexByQualifiedName: [String: Int] = [:]
@@ -293,7 +471,9 @@ extension CPlusPlusClassIndexStore {
                 if classIndexByQualifiedName[record.value.qualifiedName] == nil {
                     classIndexByQualifiedName[record.value.qualifiedName] = classIndex
                 }
-                classIndexByTypeInfoOffset[record.value.typeInfoOffset] = classIndex
+                if classIndexByTypeInfoOffset[record.value.typeInfoOffset] == nil {
+                    classIndexByTypeInfoOffset[record.value.typeInfoOffset] = classIndex
+                }
             }
             var derivedClassIndices = Array(repeating: [Int](), count: records.count)
             for (classIndex, record) in records.enumerated() {
@@ -490,9 +670,24 @@ final class ClassResolver {
             if let cache = file.cache {
                 return .absolute(UInt64(offset) + UInt64(cache.mainCacheHeader.sharedRegionStart))
             }
+            if file.isLoadedFromFileset {
+                return .absolute(file.address(forOffset: offset))
+            }
             return .local(imagePath: file.imagePath, offset: offset)
         case .process(let processImage):
             return .absolute(UInt64(UInt(bitPattern: processImage.ptr)) + UInt64(offset))
+        }
+    }
+}
+
+extension VirtualSlotRecord {
+    fileprivate init(_ slot: CPlusPlusSupplementalVirtualTable.Slot) {
+        self = switch slot {
+        case .function(let offset): .function(offset: offset)
+        case .imported(let symbolName, let installName): .imported(symbolName: symbolName, installName: installName)
+        case .otherImage(let address): .otherImage(address: address)
+        case .pureVirtual: .pureVirtual
+        case .deletedVirtual: .deletedVirtual
         }
     }
 }
@@ -509,30 +704,83 @@ extension IndexedImage {
     }
 }
 
-/// The locators of a store, one per image and set of search paths, so that
-/// a query does not locate the same libraries again.
+/// The locators of a store, one per image (or outer fileset container) and set
+/// of search paths, so that a query does not locate the same libraries again
+/// and sibling kexts in one `MH_FILESET` share a single `FilesetImageLocator`.
 final class LocatorCache: Sendable {
     private struct Key: Hashable {
         let imageKey: AnyHashable
         let dependencySearchPaths: [DependencySearchPath]?
     }
 
-    private let locatorsByKey = Mutex<[Key: BaseClassLocator]>([:])
+    private struct CacheState {
+        var locatorsByKey: [Key: BaseClassLocator] = [:]
+        var activeFilesetChildKeysByScopeKey: [AnyHashable: Set<AnyHashable>] = [:]
+    }
+
+    private let state = Mutex(CacheState())
+
+    private static func locatorScopeKey(for image: IndexedImage) -> AnyHashable {
+        if case .file(let file) = image, let fileset = file.fileset {
+            return AnyHashable(fileset.identifier)
+        }
+        return image.key
+    }
 
     func locator(for image: IndexedImage, dependencySearchPaths: [DependencySearchPath]?) -> BaseClassLocator {
-        let key = Key(imageKey: image.key, dependencySearchPaths: dependencySearchPaths)
+        let isFilesetChild: Bool
+        let effectiveSearchPaths: [DependencySearchPath]?
+        if case .file(let file) = image, file.isLoadedFromFileset || file.header.fileType == .fileset {
+            isFilesetChild = file.isLoadedFromFileset
+            effectiveSearchPaths = nil
+        } else {
+            isFilesetChild = false
+            effectiveSearchPaths = dependencySearchPaths
+        }
+        let scopeKey = Self.locatorScopeKey(for: image)
+        let key = Key(imageKey: scopeKey, dependencySearchPaths: effectiveSearchPaths)
+        let childKey = isFilesetChild ? image.key : nil
         // The key is not `Sendable`: its image key is an `AnyHashable` (of an
         // identifier that can hold a pointer), and `withLock` refuses to
         // store a non-`Sendable` value this thread still holds. Made here,
         // outside the lock, as before: the first `identifier` of a file
         // reads its load commands.
-        return locatorsByKey.withLockUnchecked { locatorsByKey in
-            if let existing = locatorsByKey[key] {
+        return state.withLockUnchecked { state in
+            if let childKey {
+                state.activeFilesetChildKeysByScopeKey[scopeKey, default: []].insert(childKey)
+            }
+            if let existing = state.locatorsByKey[key] {
                 return existing
             }
-            let created = BaseClassLocator(root: image, dependencySearchPaths: dependencySearchPaths)
-            locatorsByKey[key] = created
+            let created = BaseClassLocator(root: image, dependencySearchPaths: effectiveSearchPaths)
+            state.locatorsByKey[key] = created
             return created
+        }
+    }
+
+    func remove(for image: IndexedImage) {
+        let scopeKey = Self.locatorScopeKey(for: image)
+        let isFilesetChild: Bool = if case .file(let file) = image, file.isLoadedFromFileset {
+            true
+        } else {
+            false
+        }
+        let childKey = isFilesetChild ? image.key : nil
+        state.withLockUnchecked { state in
+            if let childKey {
+                if var activeChildren = state.activeFilesetChildKeysByScopeKey[scopeKey] {
+                    activeChildren.remove(childKey)
+                    if activeChildren.isEmpty {
+                        state.activeFilesetChildKeysByScopeKey.removeValue(forKey: scopeKey)
+                        state.locatorsByKey = state.locatorsByKey.filter { $0.key.imageKey != scopeKey }
+                    } else {
+                        state.activeFilesetChildKeysByScopeKey[scopeKey] = activeChildren
+                    }
+                }
+            } else {
+                state.activeFilesetChildKeysByScopeKey.removeValue(forKey: scopeKey)
+                state.locatorsByKey = state.locatorsByKey.filter { $0.key.imageKey != scopeKey }
+            }
         }
     }
 }

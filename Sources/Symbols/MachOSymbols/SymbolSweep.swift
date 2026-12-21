@@ -139,14 +139,31 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
         // (a dyld cache image's, from the shared region).
         var hasExportInformation = false
         let exportedSymbolOffsetBase = machO.asMachOFile == nil ? 0 : machO.startOffset
+        let filesetExportConverter: (SymbolValueOffsetConverter, UInt64)? = if let file = machO.asMachOFile,
+                                                                               file.isLoadedFromFileset,
+                                                                               let textAddress = file.preferredLoadAddress {
+            (SymbolValueOffsetConverter(for: machO), textAddress)
+        } else {
+            nil
+        }
         for exportedSymbol in machO.exportedSymbols {
             hasExportInformation = true
             let name = exportedSymbol.name
             guard let table = name.withCString({ routing.table(forSymbolNamed: $0, language: classifier.language(ofSymbolNameBytes: $0)) }) else { continue }
+            let resolvedOffset: Int?
+            let offsetBase: Int
+            if let (converter, textAddress) = filesetExportConverter, let rawExportOffset = exportedSymbol.offset {
+                let unslidAddress = textAddress &+ UInt64(bitPattern: Int64(rawExportOffset))
+                resolvedOffset = converter.offset(forSymbolValue: Int(bitPattern: UInt(truncatingIfNeeded: unslidAddress)))
+                offsetBase = 0
+            } else {
+                resolvedOffset = exportedSymbol.offset
+                offsetBase = exportedSymbolOffsetBase
+            }
             accumulators[table, default: makeAccumulator(for: table)].collectExportedSymbol(
                 named: name,
-                rawOffset: exportedSymbol.offset,
-                offsetBase: exportedSymbolOffsetBase
+                rawOffset: resolvedOffset,
+                offsetBase: offsetBase
             )
         }
 

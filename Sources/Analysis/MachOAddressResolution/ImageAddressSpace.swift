@@ -50,7 +50,7 @@ import MachOKit
     /// command's fields as they stand: MachOKit's `Int` accessors trap on a
     /// value of 2^63 or more, which a malformed binary gives, so every
     /// comparison here measures from a start instead of summing to an end.
-    private let segments: [(fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
+    private let segments: [(isPageZero: Bool, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
 
     /// Where the image's mach header sits: the start of `__TEXT`.
     private let textSegmentAddress: UInt64?
@@ -59,27 +59,87 @@ import MachOKit
     /// into lives.
     private let textSegmentRange: Range<UInt64>?
 
+    /// Sorted address ranges of executable code in this image (instruction
+    /// sections, or executable segments without sections — covering
+    /// `__TEXT_EXEC`, `__TEXT_BOOT_EXEC`, `__KLD` in kernel images as well as
+    /// `__TEXT,__text` in userland binaries).
+    @_spi(Internals) public let executableRanges: [Range<UInt64>]
+
     @_spi(Internals) public init(of machO: MachOFile) {
         if let cache = machO.cache {
             self.sharedRegionStart = numericCast(cache.mainCacheHeader.sharedRegionStart)
         } else {
             self.sharedRegionStart = nil
         }
-        let namedSegments: [(name: String, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)] = machO.is64Bit
-            ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize)) }
-            : machO.segments32.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize)) }
-        segments = namedSegments.map { ($0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
+        let namedSegments: [(name: String, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, initialProtection: Int32, sectionCount: UInt32)] = machO.is64Bit
+            ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
+            : machO.segments32.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
+        segments = namedSegments.map { ($0.name == "__PAGEZERO", $0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
         let textSegment = namedSegments.first { $0.name == "__TEXT" }
         textSegmentAddress = textSegment?.virtualMemoryAddress
         textSegmentRange = textSegment.flatMap { segment in
             let (end, overflows) = segment.virtualMemoryAddress.addingReportingOverflow(segment.virtualMemorySize)
             return overflows ? nil : segment.virtualMemoryAddress ..< end
         }
+        var collectedExecutableRanges: [Range<UInt64>] = []
+        if machO.is64Bit {
+            for section in machO.sections64 where section.flags.attributes.contains(.pure_instructions) || section.flags.attributes.contains(.some_instructions) {
+                let start = UInt64(section.layout.addr)
+                let size = UInt64(section.layout.size)
+                guard size > 0, case (let end, false) = start.addingReportingOverflow(size) else { continue }
+                collectedExecutableRanges.append(start ..< end)
+            }
+        } else {
+            for section in machO.sections32 where section.flags.attributes.contains(.pure_instructions) || section.flags.attributes.contains(.some_instructions) {
+                let start = UInt64(section.layout.addr)
+                let size = UInt64(section.layout.size)
+                guard size > 0, case (let end, false) = start.addingReportingOverflow(size) else { continue }
+                collectedExecutableRanges.append(start ..< end)
+            }
+        }
+        for segment in namedSegments where segment.sectionCount == 0 && (segment.initialProtection & 4) != 0 && segment.virtualMemorySize > 0 {
+            guard case (let end, false) = segment.virtualMemoryAddress.addingReportingOverflow(segment.virtualMemorySize) else { continue }
+            collectedExecutableRanges.append(segment.virtualMemoryAddress ..< end)
+        }
+        executableRanges = Self.mergedRanges(collectedExecutableRanges)
+    }
+
+    private static func mergedRanges(_ ranges: [Range<UInt64>]) -> [Range<UInt64>] {
+        guard !ranges.isEmpty else { return [] }
+        let sorted = ranges.sorted { ($0.lowerBound, $0.upperBound) < ($1.lowerBound, $1.upperBound) }
+        var merged: [Range<UInt64>] = [sorted[0]]
+        for range in sorted.dropFirst() {
+            let lastIndex = merged.count - 1
+            if range.lowerBound <= merged[lastIndex].upperBound {
+                merged[lastIndex] = merged[lastIndex].lowerBound ..< max(merged[lastIndex].upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 
     /// Whether `address` lies in this image's `__TEXT` segment.
     @_spi(Internals) public func isInTextSegment(_ address: UInt64) -> Bool {
         textSegmentRange?.contains(address) ?? false
+    }
+
+    /// Whether `address` lies in any executable code range of this image
+    /// (including `__TEXT_EXEC`, `__TEXT_BOOT_EXEC`, and `__KLD` in kernel
+    /// images).
+    @_spi(Internals) public func isExecutableAddress(_ address: UInt64) -> Bool {
+        var low = 0
+        var high = executableRanges.count
+        while low < high {
+            let middle = (low + high) / 2
+            if executableRanges[middle].lowerBound <= address {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        guard low > 0 else { return false }
+        return executableRanges[low - 1].contains(address)
     }
 
     /// Whether `address` lies in any of this image's segments.
@@ -122,10 +182,24 @@ import MachOKit
         if let sharedRegionStart {
             return UInt64(bitPattern: Int64(offset)) &+ sharedRegionStart
         }
-        guard offset >= 0 else { return nil }
-        let unsignedOffset = UInt64(offset)
-        for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
-            return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
+        let unsignedOffset = UInt64(bitPattern: Int64(offset))
+        if offset >= 0 {
+            for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
+                return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
+            }
+        }
+        // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
+        // SymbolValueOffsetConverter leaves BSS symbols at their raw virtual address
+        // so they never collide with subsequent file-backed segments.
+        // Skip __PAGEZERO (vmaddr = 0, vmsize = 4 GiB, filesize = 0) so out-of-file
+        // offsets on 64-bit executables keep returning `nil`.
+        for segment in segments where !segment.isPageZero && segment.virtualMemorySize > segment.fileSize {
+            if unsignedOffset >= segment.virtualMemoryAddress {
+                let delta = unsignedOffset - segment.virtualMemoryAddress
+                if delta >= segment.fileSize, delta < segment.virtualMemorySize {
+                    return unsignedOffset
+                }
+            }
         }
         return nil
     }
@@ -134,15 +208,10 @@ import MachOKit
     /// when it lies in one of this image's segments.
     ///
     /// `MachOKit` hands over the raw `n_value`, which already IS the unslid
-    /// address — in a standalone file and inside a shared cache alike. It
-    /// used to be run through the segment table as a file offset: right by
-    /// coincidence for a dylib, whose `__TEXT` sits at 0, and nothing found
-    /// for a main executable, whose `__TEXT` sits at 0x100000000 — so an
-    /// executable's own runtime helpers went unrecognized. An export trie's
-    /// offset is neither — see ``address(forExportedSymbolOffset:)``.
+    /// address — in a standalone file, inside a shared cache, and in a
+    /// high-half kernel image alike (where bit 63 is set).
     @_spi(Internals) public func address(forSymbolValue symbolValue: Int) -> UInt64? {
-        guard symbolValue >= 0 else { return nil }
-        let address = UInt64(symbolValue)
+        let address = UInt64(bitPattern: Int64(symbolValue))
         return containsAddress(address) ? address : nil
     }
 

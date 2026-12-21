@@ -43,6 +43,21 @@ extension MachORepresentableWithCache {
         }
     }
 
+    private var highHalfCanonicalMask: UInt64? {
+        guard is64Bit else { return nil }
+        var minimumHighAddress: UInt64?
+        for segment in segments64 where segment.unsignedVirtualMemoryAddress >= 0xFFFF_0000_0000_0000 {
+            minimumHighAddress = min(minimumHighAddress ?? segment.unsignedVirtualMemoryAddress, segment.unsignedVirtualMemoryAddress)
+        }
+        guard let minimumHighAddress else {
+            return header.fileType == .fileset ? 0xFFFF_8000_0000_0000 : nil
+        }
+        if minimumHighAddress >= 0xFFFF_FF80_0000_0000 {
+            return 0xFFFF_FF80_0000_0000
+        }
+        return 0xFFFF_8000_0000_0000
+    }
+
     /// Strips pointer authentication codes (PAC) and Objective-C tagged pointer bits from a raw virtual memory address.
     ///
     /// This method applies the appropriate architecture-specific bitmask to remove extra bits
@@ -51,6 +66,12 @@ extension MachORepresentableWithCache {
     /// - Parameter rawVMAddr: The raw virtual memory address, potentially containing PAC or tagged pointer bits.
     /// - Returns: The virtual memory address with PAC and tagged pointer bits removed.
     public func stripPointerTags(of rawVMAddr: UInt64) -> UInt64 {
+        if let highHalfCanonicalMask {
+            if (rawVMAddr & (UInt64(1) << 55)) != 0 {
+                return rawVMAddr | highHalfCanonicalMask
+            }
+            return rawVMAddr
+        }
         var vmaddr = rawVMAddr
         if let vmaddrMask {
             vmaddr &= vmaddrMask // PAC & objc tagged pointer
