@@ -51,6 +51,16 @@ public struct CPlusPlusClass: Hashable, Sendable, CustomStringConvertible {
     /// hidden copy of its own.
     public let hasUniqueTypeInfo: Bool
 
+    /// How this class metadata was discovered (standard Itanium RTTI, a
+    /// non-RTTI virtual table symbol, or an external provider such as IOKit
+    /// `OSMetaClass`).
+    public let metadataKind: MetadataKind
+
+    /// Instance size in bytes when known from the metadata source (for
+    /// example, an IOKit `OSMetaClass` constructor argument); `nil` for
+    /// standard Itanium RTTI.
+    public let instanceSize: Int?
+
     init(
         qualifiedName: String,
         scopePath: [String],
@@ -61,7 +71,9 @@ public struct CPlusPlusClass: Hashable, Sendable, CustomStringConvertible {
         inheritanceShape: InheritanceShape,
         hasVirtualTable: Bool,
         hasTypeInfoSymbol: Bool,
-        hasUniqueTypeInfo: Bool
+        hasUniqueTypeInfo: Bool,
+        metadataKind: MetadataKind = .runtimeTypeInformation,
+        instanceSize: Int? = nil
     ) {
         self.qualifiedName = qualifiedName
         self.scopePath = scopePath
@@ -73,6 +85,8 @@ public struct CPlusPlusClass: Hashable, Sendable, CustomStringConvertible {
         self.hasVirtualTable = hasVirtualTable
         self.hasTypeInfoSymbol = hasTypeInfoSymbol
         self.hasUniqueTypeInfo = hasUniqueTypeInfo
+        self.metadataKind = metadataKind
+        self.instanceSize = instanceSize
     }
 
     public var description: String {
@@ -81,6 +95,28 @@ public struct CPlusPlusClass: Hashable, Sendable, CustomStringConvertible {
 }
 
 extension CPlusPlusClass {
+    /// How a class's metadata was discovered. An open string-backed type so
+    /// external class providers can declare domain-specific metadata kinds
+    /// without breaking binary or source compatibility.
+    public struct MetadataKind: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
+        public let rawValue: String
+
+        public init(rawValue: String) {
+            self.rawValue = rawValue
+        }
+
+        public var description: String {
+            rawValue
+        }
+
+        /// Standard Itanium ABI `std::type_info` run-time type information.
+        public static let runtimeTypeInformation = Self(rawValue: "RuntimeTypeInformation")
+
+        /// A class reconstructed from a `__ZTV` virtual table symbol in a
+        /// binary built without RTTI (`-fno-rtti`).
+        public static let virtualTableSymbol = Self(rawValue: "VirtualTableSymbol")
+    }
+
     /// A direct base of a class.
     public struct Base: Hashable, Sendable, CustomStringConvertible {
         public let qualifiedName: String

@@ -105,6 +105,12 @@ struct RuntimeLibraryMarkers {
         }
     }
 
+    /// Whether any address-based or internal-offset class typeinfo markers
+    /// were located (always `false` for `-fno-rtti` fileset kernel images).
+    var hasAddressOrInternalClassTypeInfoMarkers: Bool {
+        !kindsByVirtualPointerAddress.isEmpty || !kindsByInternalVirtualPointerOffset.isEmpty
+    }
+
     /// The class typeinfo kind a typeinfo's first slot marks; `nil` when the
     /// slot is no class typeinfo's virtual pointer.
     func classTypeInfoKind(ofVirtualPointer content: ImagePointerSlots.Content) -> ClassTypeInfoKind? {

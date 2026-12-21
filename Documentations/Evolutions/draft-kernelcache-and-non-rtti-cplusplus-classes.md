@@ -526,7 +526,7 @@ C1. **检查点：`MachOKit` 底层无破坏且可直读真实解压 kernelcache
    - 依赖：步骤 3
    - 行为：`ImageAddressSpace` 对 `__TEXT_EXEC` / `__KLD` 等可执行段正确判定 `isExecutableAddress`；`FilesetImageLocator` 按地址与 bundle ID 准确返回对应子镜像；`ARM64InstructionWord` 正确解码 `movz`/`movk`/`mov`、`orr` 位掩码立即数与 64 位 `str`。
    - 验收：`cd MachOKitExtensions && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKitExtensions --filter 'MachOAddressResolutionTests'` → 退出码 0。
-   - 证据：
+   - 证据：Ultra 远端验收通过（commit `169e1b9`，`MachOAddressResolutionTests` 含 `FilesetAndInstructionDecodingTests` 共 22/22 测试通过，退出码 0）。
 
 5. **`MachOKitExtensions` `CPlusPlusSymbols` fileset 指针槽、基类定位与提供者扩展点** —— 改动地图 `MachOKitExtensions` 第 9–13 行
    - 依赖：步骤 4
