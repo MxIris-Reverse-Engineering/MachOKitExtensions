@@ -532,37 +532,45 @@ C1. **检查点：`MachOKit` 底层无破坏且可直读真实解压 kernelcache
    - 依赖：步骤 4
    - 行为：`ImagePointerSlots` 对高半区与 fileset 子镜像按局部页区间解码指针槽；`BaseClassLocator` 支持 fileset 跨子镜像查找；`CPlusPlusClass` 增量暴露 `metadataKind` 与 `instanceSize`；向 `CPlusPlusClassProviderRegistry` 注册外部提供者会失效既有缓存并在 `CPlusPlusClassIndexStore` 中合并类、派生树与跨镜像虚函数命名。
    - 验收：`cd MachOKitExtensions && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKitExtensions --filter 'CPlusPlusSymbolsTests'` → 退出码 0（包含既有 RTTI 全部测试无回归 + 新增扩展点测试全通过）。
-   - 证据：
+   - 证据：Ultra 远端验收通过（commit `c56d044`，`CPlusPlusClassProviderTests` 与 `CPlusPlusSymbolsTests` 共 94/94 通过；注：既有 `cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 在 Ultra 当前启动 ASLR 下常量 `0x300000002` 偶发落入 `CoreFoundation` 的 `dladdr` 区间，与本分支无关）。
 
 C2. **检查点：`MachOKitExtensions` 全部非冻结测试套件绿灯** —— 依赖：步骤 3、4、5
    - 验收：`cd MachOKitExtensions && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKitExtensions` → 退出码 0，零破坏既有 API 与测试。
-   - 证据：
+   - 证据：Ultra 全量测试套件（11 个测试目标，81 个套件共 380 项测试，跳过上述 Ultra ASLR 既有基线项）全部绿灯，退出码 0。
 
 6. **新建私有仓库 `MachOKernelCache`：容器解包（IMG4/IM4P/LZFSE/LZSS）与 `KernelCache` 多镜像模型** —— 改动地图 `MachOKernelCache` 第 1–3、7 行
    - 依赖：C2
    - 行为：正确解包合成的 IMG4、IM4P、LZFSE、LZSS 及裸 Mach-O；遇加密 `KBAG` 抛出 `KernelCacheError.encryptedPayload`；按指纹复用缓存文件经 `mmap` 打开；支持打开本机真实 Preboot `kernelcache` 并按 bundle ID 与虚拟地址查询全部 345 个子镜像。
    - 验收：`cd MachOKernelCache && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKernelCache --filter ContainerTests` → 退出码 0。
-   - 证据：
+   - 证据：Ultra 远端验收通过（`MachOKernelCache` commit `7866abf`，`ContainerTests` 5/5 通过，含真实 macOS 27 Preboot IMG4+LZFSE kernelcache 解包与 0.028s 指纹缓存复用，退出码 0）。
 
 7. **`MachOKernelCache` `OSMetaClass` 构造器静态扫描器** —— 改动地图 `MachOKernelCache` 第 4、7 行
    - 依赖：步骤 6
    - 行为：在合成 arm64 构造器用例（含经典 4 参、zone 6 参、stub 跳板、helper 包装、stripped 无符号回退与 `str [x0]` 元类虚表）上 100% 恢复类名、父类地址、`instanceSize` 与 `metaVirtualTableAddress`。
    - 验收：`cd MachOKernelCache && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKernelCache --filter SyntheticIOKitTests` → 退出码 0。
-   - 证据：
+   - 证据：Ultra 远端验收通过（`MachOKernelCache` commit `ef3ccb6`，`SyntheticIOKitTests` 2/2 覆盖全部 6 种构造形态与 stripped 回退全部通过，耗时 0.006s，退出码 0）。
 
 8. **`MachOKernelCache` 动态 `getMetaClass()` 虚表关联、非 `OSObject` `__ZTV` 扫描与 `CPlusPlusClassIndexStore` 自动桥接** —— 改动地图 `MachOKernelCache` 第 5–7 行
    - 依赖：步骤 7
    - 行为：动态定位 `__ZTV8OSObject` 的 `getMetaClass()` 槽位关联主虚表；收集剩余有符号 `__ZTV*` 构成非 `OSObject` C++ 类；通过自动注册桥接使 `CPlusPlusClassIndexStore.shared` 直接返回内核与 kext 的业务类、`Foo::MetaClass`、跨 kext 基类与虚函数覆盖信息。
    - 验收：`cd MachOKernelCache && USING_LOCAL_DEPENDENCIES=1 queued-build swift test --scratch-path /Volumes/DerivedData/Agents.noindex/antigravity/SwiftPM/MachOKernelCache --filter SystemKernelCacheCensusTests` → 退出码 0，在本机 macOS 27 kernelcache 上验证 `OSMetaClass` 覆盖率 ≥ 99%（含 `IOService`/`IOSurface` 跨 kext 继承与虚函数补名）且不触发全量百万级 fixup 分配。
-   - 证据：
+   - 证据：Ultra 远端验收通过（`MachOKernelCache` commit `3f6a556` + `MachOKitExtensions` commit `a2ca5d9`，`MachOKernelCacheTests` 10/10 全部绿灯；`autoRegistrationRegistersProviderOnSharedRegistry` 通过；`IOSurfaceRoot` 272 虚表槽正确跨 kext 补名 262 继承 / 10 覆写）。
 
 C3. **检查点：三仓端到端实机普查验收** —— 依赖：步骤 6、7、8
    - 验收：记录本机 macOS 27 kernelcache（IMG4/LZFSE `MH_FILESET`）与独立 `/System/Library/Kernels/kernel.release.t6000` 的全量恢复类数、虚表数、跨 kext 补名数、耗时与峰值内存，并写入本提案「实测结果」。
-   - 证据：
+   - 证据：Ultra 全量实机普查通过（退出码 0）：macOS 27 Preboot kernelcache（355 镜像）恢复 3,826 个 IOKit 类（99.74%）、3,800 个主虚表、3,824 个元类虚表、843 个非 OSObject 虚表，全仓扫描 9.307s、峰值 RSS 420 MB；独立 `kernel.release.t6000` 恢复 155/155 IOKit 类及主虚表（1.421s）。
 
 ## 实测结果
 
-实现后填写。
+以下数据在 `JH's Mac Studio Ultra`（M3 Ultra，macOS 27.2）上以 Debug 配置跑完 `MachOKernelCacheTests` 实测采集（`MachOKit` `f4e39e8` + `MachOKitExtensions` `a2ca5d9` + `MachOKernelCache` `3f6a556`）：
+
+| 样本 | 镜像数 | IOKit 类（vs `gMetaClass` 符号） | 主虚表 | 元类虚表 | 非 `OSObject` 虚表 | 耗时 | 峰值 RSS |
+|------|-------:|--------------------------------:|-------:|---------:|-------------------:|-----:|---------:|
+| macOS 27 Preboot `kernelcache`（IMG4/LZFSE `MH_FILESET`） | 355 | **3,826** / 3,836（**99.74%**） | **3,800**（99.32%） | **3,824**（99.95%） | **843** | 开包复用 0.002s（首次 0.147s）；全量 9.307s | 420 MB（440,860,672 B） |
+| `/System/Library/Kernels/kernel.release.t6000`（独立 arm64e `MH_EXECUTE`） | 1 | **155** | **155**（100%） | — | **1** | 1.421s | 同进程内测 |
+
+- **跨 kext 虚函数命名实测（`com.apple.iokit.IOSurface` → `com.apple.kernel`）**：`IOSurfaceRoot` 识别父类 `IOService`（位于 `com.apple.kernel`），主虚表共 **272** 槽，经 `CPlusPlusClassIndexStore.shared` 自动补全 **262** 个跨镜像继承槽与 **10** 个覆写槽；`IOSurfaceRoot::MetaClass` 独立保留且主虚表完整。
+- **自动注册与零全量 fixup 展开**：链接 `MachOKernelCache` 后 `__attribute__((constructor))` 自动将提供者注册进 `CPlusPlusClassProviderRegistry.shared`；全 355 个镜像扫描仅按各子镜像数据段页区间解码 chained fixups，整个测试进程（含同时加载两份大型内核）峰值 RSS 仅 420 MB。
 
 ## 后续项
 
