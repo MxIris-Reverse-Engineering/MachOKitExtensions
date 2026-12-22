@@ -33,6 +33,18 @@ public protocol SymbolTableRouting: Sendable {
     /// Objective-C content. Rows of an image inside the shared cache always
     /// point in: the cache is never unmapped.
     var mayReferenceStringTablesOfLoadedImages: Bool { get }
+
+    /// The table that keeps where a symbol sits whose name the image does not
+    /// give — a dyld shared cache's `<redacted>` one — or `nil` to keep
+    /// nothing of it, which is the default. Only offsets are filed, so the
+    /// table is a ``SymbolOffsetIndexing/sortedOffsetsOnly`` one.
+    var tableForUnnamedSymbols: Table? { get }
+}
+
+extension SymbolTableRouting {
+    public var tableForUnnamedSymbols: Table? {
+        nil
+    }
 }
 
 /// How a ``SymbolSweep`` files a table's rows by offset.

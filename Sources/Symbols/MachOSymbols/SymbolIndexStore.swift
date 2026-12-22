@@ -69,8 +69,8 @@ public final class SymbolIndexStore: Sendable {
     /// The symbols at the greatest offset not after `offset` — the function
     /// or data an address falls in, when the symbol table names it; `nil`
     /// when no C or C++ symbol sits at or before `offset`, and `nil` when a
-    /// registered language's symbol sits closer: the address lies in that
-    /// language's code.
+    /// registered language's symbol sits closer, or one a dyld shared cache's
+    /// image gives no name for: the address lies in that one's code.
     ///
     /// No distance limit applies: an address far past the last symbol of a
     /// stripped image still answers that symbol, so a caller that cares
@@ -154,7 +154,8 @@ extension SymbolIndexStore {
     final class Storage: Sendable {
         let sweptSymbols: SweptSymbolTable
 
-        /// Where every registered language's symbols sit, ascending.
+        /// Where every registered language's symbols sit, and every symbol the
+        /// image gives no name for, ascending.
         let boundaryOffsets: [Int]
 
         /// The registry generation the index was classified at.
@@ -218,8 +219,8 @@ extension SymbolIndexStore {
 }
 
 /// Files C and C++ names into one offset-indexed table, and where every
-/// registered language's names sit into a table of boundaries that keeps no
-/// names. Names of an image outside the shared cache are copied: a pure C
+/// registered language's names and the unnamed symbols sit into a table of
+/// boundaries that keeps no names. Names of an image outside the shared cache are copied: a pure C
 /// image can be unloaded.
 struct CAndCPlusPlusSymbolTableRouting: SymbolTableRouting {
     enum Table: Hashable, Sendable {
@@ -242,5 +243,11 @@ struct CAndCPlusPlusSymbolTableRouting: SymbolTableRouting {
 
     var mayReferenceStringTablesOfLoadedImages: Bool {
         false
+    }
+
+    /// An unnamed symbol bounds the one before it as a registered language's
+    /// does: an address past it is in neither.
+    var tableForUnnamedSymbols: Table? {
+        .boundaries
     }
 }

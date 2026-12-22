@@ -112,7 +112,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolIndexStore.swift` · `CAndCPlusPlusSymbolTableRouting` | 修改 | 无名地址进 `.boundaries` | `closestSymbols` 不再答错 | 3 |
-| **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
+| **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift`、`Tests/CPlusPlusSymbolsTests/DeviceCacheScopeTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
 | **MachOKitExtensions** `Documentations/Internal/SymbolIndex.md` | 修改 | 采集规则加上抹名条目与真名表 | 实现说明随代码走 | 3 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Images/CodeImage.swift` · `CodeImage`、`ImageLinkEdit` | 修改 | `CodeImage` 从文件建时取好真名表；`ImageLinkEdit` 新增 `forEachNamedSymbol` 与按次序取名 | 8 处循环共用一种遍历 | 4 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Scanning/ImageFunctionTable.swift` | 修改 | 起点与名字取自两张表，抹名条目仍算起点 | 函数清单与反汇编有真名 | 4 |
@@ -322,7 +322,7 @@ extension ImageLinkEdit {
      - 遍历整个缓存的镜像，`.symbols` 只打开一次
    - 验收：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存
    - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，9 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
-3. **`SymbolSweep` 用上真名** —— `SymbolSweep`、`SymbolTableRouting`、`SymbolIndexStore` 与实现说明
+3. **`SymbolSweep` 用上真名**（已完成）—— `SymbolSweep`、`SymbolTableRouting`、`SymbolIndexStore` 与实现说明
    - 依赖：步骤 2
    - 行为：
      - iOS 26.0 QuartzCore 的 C++ 索引含非导出的 `CA::Render::Updater` 成员
@@ -330,8 +330,10 @@ extension ImageLinkEdit {
      - `.symbols` 缺席时，`closestSymbols` 在被抹的函数里答 `nil`
      - iOS 缓存镜像的 `hasLocalSymbols` 为真
      - macOS 27.2 的 AppKit 索引，行数、偏移与名字和改动前逐项相同
-   - 验收：`swift test --filter 'RedactedSymbolSweepTests|SymbolSweepTests|SymbolIndexStoreTests'` 退出码 0；`symbolIndexCensusOfALargeImage` 对 iOS 26.0 UIKitCore 改动前后各跑一次，记下行数、内存与耗时
-   - 证据：（实现时填）
+   - 验收：`swift test --filter 'RedactedSymbolSweepTests|DeviceCacheScopeTests|SymbolSweepTests|SymbolIndexStoreTests'` 退出码 0；用一次性的普查测试对 iOS 26.0 UIKitCore、macOS 27.2 AppKit 与 QuartzCore 改动前后各跑一次，记下行数、内存、耗时与内容摘要
+   - 证据：上述测试修前 8 处失败，修后退出码 0。UIKitCore 由 3,922 行、6.0 MB、0.09 秒变为 252,657 行、30.2 MB、0.32 秒；
+     AppKit、QuartzCore 的摘要前后相同（`b5b1ba74f8d17e2a`、`cb90d0268a8322e3`）。
+     全套只有 `cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 失败，`main` 上单跑同样失败
 4. **swift-disassembler 用上真名** —— 改动地图里 swift-disassembler 的各行
    - 依赖：步骤 2
    - 行为：
