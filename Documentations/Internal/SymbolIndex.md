@@ -55,10 +55,12 @@
 
 ## 采集（`SymbolSweep`）
 
-routing 有三个要求，正好是两个 store 在采集里不同的地方：名字进哪张表（或不收）、每张表怎么按偏移索引（`SymbolOffsetIndexing`：`.nameOnly`、`.byOffset`、`.byOffsetWithSortedOffsets`、`.sortedOffsetsOnly`）、是否允许零拷贝。routing 拿到的 `SymbolLanguage` 来自采集时给的注册表（默认 `.shared`）。其余规则对所有 routing 一样：
+routing 有四个要求，正好是各个 store 在采集里不同的地方：名字进哪张表（或不收）、每张表怎么按偏移索引（`SymbolOffsetIndexing`：`.nameOnly`、`.byOffset`、`.byOffsetWithSortedOffsets`、`.sortedOffsetsOnly`）、是否允许零拷贝、没有名字的符号的偏移记进哪张表（`tableForUnnamedSymbols`，默认不记）。routing 拿到的 `SymbolLanguage` 来自采集时给的注册表（默认 `.shared`）。其余规则对所有 routing 一样：
 
 - 导入（`N_UNDF` 且 `N_EXT`，即 `isExternal`）永远不收。注意 `isExternal` 只指导入，导出的定义同样带 `N_EXT`。
 - 间接条目（`N_INDR`，即 `isIndirect`）也不收：它是逐个转出的别的镜像的符号，值是所代表名字在字符串表里的位置，不是本镜像的偏移。libc++ 就这样逐个转出 libc++abi 的 `std::exception` 成员；3.2.0 及以前收了它们，把 `std::exception::what()` 登记在字符串表的位置上，C++ 作用域树也因此凭空多出 libc++ 自己的 `std::exception`（RuntimeViewer 接入 C++ 对象时发现，测试 `IndirectSymbolEntryTests`、`IndirectSymbolEntryScopeTests`）。导出表里的转出项本来就没有偏移、不建行，与这里无关。
+- 名为 `<redacted>` 的条目不算名字：真机的 dyld shared cache 把镜像里的本地符号名都抹成它。它的偏移交给 `tableForUnnamedSymbols`。
+- 从真机缓存文件读出的镜像，接着采 `MachOFile.unmappedLocalSymbols`——缓存另外存着的真名：iOS 15 起在旁边的 `.symbols` 文件，更早的在主缓存文件末尾。它们都是本地符号、走与 `LC_SYMTAB` 相同的规则，与 `LC_SYMTAB` 里还有名字的条目从不重叠，覆盖每一个被抹的地址（iOS 15.4、26.0 上核对过）。缺 `.symbols` 或 UUID 对不上时没有这一趟，被抹的函数就只剩边界。进程内的镜像没有这一趟：`.symbols` 不映射进进程。
 - 调试条目（STABS）只占行：名字还没有行时建一个占位行，此后不改它的偏移、不登记到任何偏移。行序因此跟着调试映射走，也就是源码顺序。
 - 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件与 fileset 子镜像里落盘字节是文件偏移，zerofill BSS 尾部保留原始虚拟地址以免与紧随其后的文件段碰撞；高半区内核 bit-63 地址按 `UInt64(bitPattern:)` 匹配段表；cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
 - fileset 子镜像的导出表偏移相对子镜像 `__TEXT` 起点（`preferredLoadAddress`），`SymbolSweep` 先加回 `__TEXT` 地址再经 `SymbolValueOffsetConverter` 归入规范化偏移。
@@ -70,10 +72,10 @@ routing 有三个要求，正好是两个 store 在采集里不同的地方：�
 
 ## C/C++ store（`SymbolIndexStore`）
 
-- 两张表：`.c` 与 `.cPlusPlus` 的名字进 `.symbols`（`.byOffsetWithSortedOffsets`，不允许零拷贝，共享缓存里的镜像除外）；其余名字——即已注册语言的——进 `.boundaries`（`.sortedOffsetsOnly`），只留偏移。
+- 两张表：`.c` 与 `.cPlusPlus` 的名字进 `.symbols`（`.byOffsetWithSortedOffsets`，不允许零拷贝，共享缓存里的镜像除外）；其余名字——即已注册语言的——与没有名字的符号进 `.boundaries`（`.sortedOffsetsOnly`），只留偏移。
 - **索引的内容取决于进程链接了哪些包**：链接了 `SwiftSymbols` 就不含 Swift 名字，链接了 MachOObjCSection 就不含 Objective-C 名字；两者都没链接时（例如 MachOKitUI 关掉 SwiftSection trait 的构建），它们按 C 收进来。
 - 查询：`symbols(for:in:)`（恰好在这个偏移）、`closestSymbols(at:in:)`（不晚于这个偏移的最大偏移上的全部名字，二分 `sortedCanonicalOffsets`，不设距离上限）、`offset(ofSymbolNamed:in:)`、`containsSymbol(named:in:)`、`isExported(name:in:)`、`hasExportInformation(in:)`。方法名沿用 Swift store 的同名查询。
-- **边界**：`closestSymbols` 同时在 `.boundaries` 里找不晚于目标的最大偏移；它比最近的 C/C++ 偏移更靠后时答 `nil`——地址落在别的语言的代码里，不再答出前面一个不相干的 C 函数。同一偏移两边都有（别名、相同代码折叠）时由 C/C++ 符号作答。按名字、按精确偏移与导出的查询只看 `.symbols`。
+- **边界**：`closestSymbols` 同时在 `.boundaries` 里找不晚于目标的最大偏移；它比最近的 C/C++ 偏移更靠后时答 `nil`——地址落在别的语言的代码里，或落在名字被抹掉的函数里，不答出前面一个不相干的 C 函数。同一偏移两边都有（别名、相同代码折叠）时由 C/C++ 符号作答。按名字、按精确偏移与导出的查询只看 `.symbols`。
 - **晚注册**：索引记下建它时快照的代数。查询时注册表的代数比 store 上次见到的新，就先清空整个缓存；取到的索引代数仍旧（建索引途中有人注册），就把这一份删掉再建。
 - `offset(ofSymbolNamed:)` 与 `containsSymbol` 只认登记过偏移的名字：只被调试条目提到的占位行不算。
 - 偏移的口径与本包其余读取一致：独立文件是文件偏移，cache 镜像是「未滑动地址 − 共享区起点」，进程内镜像是距 mach header 的距离。镜像里确有负偏移的符号（cache 镜像的某些绝对符号），`closestSymbols(at: -1)` 不一定是 `nil`。
@@ -96,6 +98,15 @@ routing 有三个要求，正好是两个 store 在采集里不同的地方：�
 - 文件的每一行同时登记在原始地址与规范化偏移下，偏移索引的键是镜像的两倍。C/C++ store 的查询只按规范化偏移问，原始地址的键对它没有用：给 `SymbolOffsetIndexing` 加一档「只登记规范化偏移」可以省下约一半，留作后续。
 - 「至少」是键与桶本身的字节数，不含 `Dictionary` 的空槽与元数据。
 
+### 真机缓存（2026-12-22，release，注册表同上）
+
+| 镜像 | 行数 | 索引字节数 | 建索引 |
+|---|---|---|---|
+| iOS 26.0 UIKitCore，只读 `LC_SYMTAB` | 3,922 | 6.0 MB | 0.09 秒 |
+| 同上，加上真名 | 252,657 | 30.2 MB | 0.32 秒 |
+
+索引字节数是符号表、偏移索引、有序偏移与边界之和。macOS 27.2 的 AppKit 与 QuartzCore 在加上这一趟前后，行、偏移与导出标记的摘要逐字节相同。
+
 ## 契约与坑
 
 - **测试不要往共享注册表注册**：`SymbolLanguageRegistry.shared` 的登记撤不掉，而且会清空共享 store。本包的测试用独立的注册表实例和 `SymbolIndexStore(languageRegistry:)`（内部初始化方法）；替身语言在 `Tests/MachOSymbolsTests/StandInLanguages.swift`。
@@ -109,6 +120,7 @@ routing 有三个要求，正好是两个 store 在采集里不同的地方：�
 
 - `Tests/MachOSymbolsTests/SymbolLanguageTests`：C++ 不靠注册就认得；没人认领的都是 C（Swift、ObjC 名字也是）；注册的语言认领它的名字、C++ 先判、先注册的胜出、重复注册保留第一次、注册内置语言是程序员错误（exit test）；`String` 与字节两种入口在三个已加载镜像的每个名字上答案一致，且只见 C 与 C++。
 - `Tests/MachOSymbolsTests/SymbolSweepTests`：分表（用替身语言）、采集按给定的注册表分类、导入不收、`.nameOnly` 表没有偏移索引、`.sortedOffsetsOnly` 表只留偏移且不收调试条目与原始地址、调试条目不改偏移（读测试 bundle 自己的调试映射）、两条采集腿等价、二分查找、无导出表时三态为 `nil`、带偏移的导出名都有行、本地符号不算导出、主可执行文件按文件偏移登记、零拷贝规则、有序偏移只在要求时保留。
+- `Tests/MachOSymbolsTests/RedactedSymbolSweepTests`：真机缓存（iOS 26.0）的本地函数按真名登记、索引里没有 `<redacted>`、缺 `.symbols` 时被抹的函数是边界、Swift 的表知道镜像留着本地符号。归档缓存没挂载时整组跳过；缺文件的缓存用 `LinkedDyldSharedCache` 拼。
 - `Tests/MachOSymbolsTests/SymbolIndexStoreTests`：store 的每个查询，样本是 `/usr/bin/curl`、`/usr/bin/zip`、已加载的 Foundation 与 libswiftCore；排除已注册语言、没注册的按 C 收、边界上答 `nil`、别名偏移由 C 名字作答、注册后重建与整体清空。
 - `Tests/MachOSymbolsTests/PackedNameReferenceBudgetTests`：打包预算、一行 16 字节、行桶契约、字节统计。
 - `Tests/MachOKitExtensionsTests/WrappedReaderSymbolIndexTests`：经包装读取器建的索引，偏移与直接读文件时一样。
