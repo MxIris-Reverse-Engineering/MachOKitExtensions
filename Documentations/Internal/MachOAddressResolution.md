@@ -5,7 +5,7 @@
 - 来历：MachOSwiftSection 提案 0097 把它从那边的 `SwiftThunkAnalysis` 抽成 `CodeAddressResolution`，accessor thunk 读取与交叉引用的文件模式共用；提案 [0098 move-cross-reference-layers](https://github.com/MxIris-Reverse-Engineering/MachOSwiftSection/blob/next/Documentations/Evolutions/0098-move-cross-reference-layers.md) 把它搬来本包，改名 `MachOAddressResolution`，随 2.0.0 发布。
 - 依赖：MachOKit、`MachOKitExtensions`、`MachOReading`（`MachOFile.readElements`）、[ARM64InstructionDecoding](ARM64InstructionDecoding.md)（跳板形状）、FrameworkToolbox 的 `OSToolbox`（只为 `Mutex`）。
 - 使用方：本包的 [MachOCodeReferences](MachOCodeReferences.md)（文件模式）；MachOSwiftSection 的 `SwiftThunkAnalysis`（`MachOThunkEnvironment` 经它读槽、读桩、找 cache 镜像）与 `SwiftDeclarationRendering`（导出表偏移换地址）。
-- 接口都是 `@_spi(Internals) public`，只给这些使用方用，不承诺稳定。
+- 接口都是 `@_spi(Internals) public`，只给这些使用方用；发布过的接口到下一个大版本才删改，见 [README 的 Versioning 一节](../../README.md#versioning)。
 
 ## 五个类型
 

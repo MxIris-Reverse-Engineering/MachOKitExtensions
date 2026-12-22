@@ -9,7 +9,7 @@
 
 ## 接口只给 MachOSwiftSection 用
 
-- 除了四个值类型，接口都是 `@_spi(Internals) public`：搬来之前它们是 MachOSwiftSection 包内的 `package`，跨包之后只能用 SPI。SPI 不承诺稳定，随时可能改，不算破坏性变更。
+- 除了四个值类型，接口都是 `@_spi(Internals) public`：搬来之前它们是 MachOSwiftSection 包内的 `package`，跨包之后只能用 SPI。发布过的 SPI 接口对使用方就是 API：小版本与补丁版本里只标废弃，到下一个大版本才删除或做不兼容的修改，见 [README 的 Versioning 一节](../../README.md#versioning)。
 - 真正公开的只有 `CodeLocation`、`CodeReferenceKind`、`CodeReferenceRoute`、`IndirectCallEvidence`，它们经 MachOSwiftSection 的 `CrossReferenceAnalysis`（`@_exported import`）成为那边公开 API 的一部分，照常守 semver。
 - 单用本包做不了交叉引用：对外的分析器、引用目标 `CodeReferenceTarget`、引用表与常驻索引都在 MachOSwiftSection。没有 Swift 层时引用目标用什么类型表示，等真有不经 MachOSwiftSection 的使用方时再定。
 

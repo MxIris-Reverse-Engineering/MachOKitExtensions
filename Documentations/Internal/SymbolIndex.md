@@ -12,7 +12,7 @@
 3. **语言**（`SymbolLanguage` 与 `SymbolLanguageRegistry`）：本包只认 C++ 的 Itanium 前缀，其余语言由拥有它的包在镜像加载时注册。
 4. **store**：本包的 `SymbolIndexStore` 收 C 与 C++ 的名字，已注册语言的名字只留偏移作边界；MachOSwiftSection 的 `SwiftSymbolIndexStore` 收 Swift 名字，在同一趟采集上再 demangle、归类；本包 `CPlusPlusSymbols` 模块的 `CPlusPlusSymbolIndexStore` 只收 C++ 名字，解析后按作用域建树（见 [CPlusPlusSymbols.md](CPlusPlusSymbols.md)）。各个 store 各有各的缓存与驱逐组，互不相干。
 
-采集与符号表放在 `@_spi(Internals)` 下：它们是给「别的 store」用的构件，不是承诺给所有调用方的 API。`SymbolIndexStore`、`SymbolLanguage` 与 `SymbolLanguageRegistry` 是正式公开的。
+采集与符号表放在 `@_spi(Internals)` 下：它们是给「别的 store」用的构件，不是给所有调用方的 API；但发布过的同样到下一个大版本才删改，见 [README 的 Versioning 一节](../../README.md#versioning)。`SymbolIndexStore`、`SymbolLanguage` 与 `SymbolLanguageRegistry` 是正式公开的。
 
 ## 文件 → 子系统
 

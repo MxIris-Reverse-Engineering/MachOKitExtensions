@@ -206,6 +206,15 @@ let document = ImageDocument(machOImage: machOImage)
 document.asMachOImage   // the image beneath, not nil
 ```
 
+## Versioning
+
+The package follows semantic versioning, and so does what it declares `@_spi(Internals)`. That SPI
+is there because `package` does not cross packages: MachOSwiftSection and MachOObjCSection are built
+on it, and their published releases accept every later version of this package up to the next major
+one. Once a release carries an SPI interface, a minor or patch release may only deprecate it;
+removing it, or changing it incompatibly, waits for the next major version (4.0.0 as of 3.10.0).
+3.8.0 removed one, and the published MachOSwiftSection 0.28.0 no longer built from a fresh resolve.
+
 ## Layout
 
 `Sources/` is grouped by layer, the way MachOSwiftSection's is; each group holds the targets of
