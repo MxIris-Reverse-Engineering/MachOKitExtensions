@@ -22,7 +22,7 @@ extension FullDyldCache {
         guard let host else { return nil }
         _ = host.mappingInfos
         _ = host.mappingAndSlideInfos
-        _ = try? host.symbolCache
+        _ = host.hasUnmappedLocalSymbols
         return host
     }()
 }

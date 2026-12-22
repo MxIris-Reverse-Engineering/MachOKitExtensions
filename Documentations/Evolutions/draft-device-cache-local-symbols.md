@@ -108,7 +108,8 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **MachOKit** `Tests/MachOKitTests/DyldCacheLocalSymbolsEntryFormatTests.swift` | 新增 | 新旧各架构缓存的条目首尾相接、总数对得上 | 钉住格式判断 | 1 |
 | **MachOKitExtensions** `Sources/Core/MachOKitExtensions/UnmappedLocalSymbols/UnmappedLocalSymbolDirectory.swift` · `UnmappedLocalSymbolDirectory` | 新增 | 一份缓存的条目目录：解析、排序、二分、越界检查，按缓存 UUID 与路径保留 | 避免每个镜像线性查找 | 2 |
 | **MachOKitExtensions** `…/UnmappedLocalSymbols/UnmappedLocalSymbols.swift` · `UnmappedLocalSymbols` | 新增 | 一个镜像的真名表：公开的集合，加上给同族库的原始条目与名字指针（SPI）；持有所在文件；判断抹名的函数 | 32 位与 64 位缓存、建索引与直接读内存共用一个类型 | 2 |
-| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件，打开前核对 UUID 与各张表在不在文件内；`DyldCache.hasUnmappedLocalSymbols`：这份缓存的真名读不读得到 | 公开入口；后者给宿主区分同一份缓存的两种副本 | 2 |
+| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件，打开前核对 UUID 与各张表在不在文件内；`DyldCache.hasUnmappedLocalSymbols`：这份缓存的真名读不读得到 | 公开入口；后者给宿主区分同一份缓存的两种副本，也代替各处直接读 `symbolCache` 的提前打开 | 2 |
+| **MachOKitExtensions** `SharedDyldCacheOpenings.swift`、`FullDyldCache+Cached.swift`，**RuntimeViewer** `RuntimeDriverKitSharedCache.swift`、`RuntimeExclaveKit.swift` | 修改 | 提前打开改问 `hasUnmappedLocalSymbols` | 直接读 `symbolCache` 遇到被截断的文件会中止进程 | 2、6 |
 | **MachOKitExtensions** `Sources/TestSupport/MachOFixtureSupport/LinkedDyldSharedCache.swift` | 新增 | 用符号链接拼出「缺 `.symbols`」「配错 `.symbols`」「`.symbols` 被截断」的缓存 | 测试夹具，公开给 swift-disassembler 的测试用 | 2、4 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
@@ -122,6 +123,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **swift-disassembler** `Tests/SwiftDisassemblerKitTests/DeviceCacheLocalSymbolTests.swift`、`Tests/CrossReferenceCoreTests/DefinedSymbolIterationTests.swift` | 新增 | 见落地步骤的行为 | — | 4 |
 | **swift-disassembler** `README.md`、`Documentations/Internal/Modules/CrossReferenceCore.md`、`AgentPlugins/` 的 skill | 修改 | 说明真机缓存要把 `.symbols` 放在旁边 | 少了这个文件就没有真名，用户要知道 | 4 |
 | **MachOSwiftSection** `Sources/Analysis/SwiftThunkAnalysis/Resolution/MachOThunkEnvironment.swift` · `ownRuntimeSymbolNamesByAddress` | 修改 | 接着遍历 `unmappedLocalSymbols` | 唯一绕过 `SymbolSweep` 的读取 | 5 |
+| **MachOSwiftSection** `Sources/Output/SwiftDiffing/ABISnapshotDocument.swift` · `currentFormatVersion` 与实现说明 | 修改 | 13 → 14 | 旧基线会把真机镜像的每个私有类型报成一删一增 | 5 |
 | **MachOSwiftSection** `Tests/SwiftSymbolsTests/DeviceCacheLocalSymbolTests.swift`（新增）、`ArchivedIOSCacheThunkTests.swift`，`README.md` 与插件 skill | 新增 / 修改 | 非公开成员进索引、镜像自己的运行时辅助函数有名字；说明 `.symbols` 要放在旁边 | 见落地步骤的行为 | 5 |
 | **MachOSwiftSection** `Package.swift`、受影响的测试期望 | 修改 | 抬 MachOKitExtensions 下限；iOS 缓存的期望输出按新结果更新，逐条确认是多了真名 | 输出会变 | 5 |
 | **RuntimeViewer** `RuntimeViewerCore/Package.swift` 与三份工作区锁文件 | 修改 | 抬下限与 pin | — | 6 |
@@ -303,7 +305,7 @@ extension ImageLinkEdit {
 
 - 发布顺序：MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。MachOKit 的修复是独立的补丁版本，不挡别的库。
 - **`.symbols` 不完整**：MachOKit 已发布的版本打开它会中止进程，本库在打开前自己核对，不靠 MachOKit 的修复。
-- **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 多出非公开成员与各种访问器，iOS 26.0 的 SwiftUI 接口由 64,834 行变为 113,178 行。用旧版本生成的 iOS ABI 基线仍可比较：快照记着「这一侧没有本地符号」，看不到的成员不会被当成新增；想比较非公开成员就重新生成。
+- **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 多出非公开成员与各种访问器，iOS 26.0 的 SwiftUI 接口由 64,834 行变为 113,178 行。ABI 基线的格式版本由 13 抬到 14，旧基线一律拒收、要重新生成：私有类型多了区分标记，旧基线与新版比同一个二进制会报成「破坏 ABI」。
 - **内存与耗时**：真机缓存镜像的索引与 macOS 的一样大了，数字见实测结果。
 
 ### 文档与示例
@@ -333,6 +335,7 @@ extension ImageLinkEdit {
      - 普通文件、macOS 缓存的镜像答空集合，不触碰文件系统里的 `.symbols`
      - 条目的起点、条数或名字下标越界时跳过，不 trap
      - `.symbols` 被截断（0 字节、只剩文件头、只剩条目表）时答空集合，`hasUnmappedLocalSymbols` 为假
+     - 别的文件拿这份缓存查依赖时，被截断的 `.symbols` 不影响打开
      - 遍历整个缓存的镜像，`.symbols` 只打开一次
    - 验收：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存
    - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，11 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
@@ -360,7 +363,7 @@ extension ImageLinkEdit {
    - 验收：改动前后各存一份 `functions --json`（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 `cmp` 无差异；测试 `DeviceCacheLocalSymbolTests|DefinedSymbolIterationTests` 退出码 0
    - 证据：iOS 26.0 的无名函数 7,715 → 0（QuartzCore）、984 → 0（CoreBluetooth）；macOS 27.2 的 QuartzCore、CoreBluetooth、SwiftUI
      三份 `functions --json` `cmp` 无差异；没有 `.symbols` 的同一份缓存输出不变。整份 macOS 缓存的 `refs --symbol` 前后都约 1.5 秒 CPU。
-     全部测试 target 退出码 0（1,531 个测试）
+     全部测试 target 退出码 0（1,532 个测试）
 5. **MachOSwiftSection 接上**（已完成）—— `MachOThunkEnvironment`、`Package.swift` 与受影响的期望
    - 依赖：步骤 3
    - 行为：
@@ -368,6 +371,7 @@ extension ImageLinkEdit {
      - 镜像的 `hasLocalSwiftSymbols` 为真
      - `ownRuntimeSymbolNamesByAddress` 在 iOS 缓存上找得到本地的运行时辅助函数
      - macOS 27.2 的 `swift-section interface` 输出逐字节不变
+     - 旧格式的 ABI 基线被拒收，不会误报
    - 验收：`swift-section interface` 对 iOS 26.0 与 macOS 27.2 的 SwiftUI、WidgetKit、Observation 改动前后各出一份 → macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0
    - 证据：macOS 27.2 的 SwiftUI、WidgetKit、Observation 接口 `cmp` 无差异。iOS 26.0 的 SwiftUI 由 64,834 行变为 113,178 行：
      3,671 个空壳声明有了内容，`static var x {` 还原成 `static let x`，懒加载属性与属性包装器写法变准，没有少任何类型。
@@ -411,5 +415,7 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 | 2026-12-22 | 用户批准，开始实现 | 状态改为 Accepted；用带验收，主会话自己实现，不逐步交给 subagent |
 | 2026-12-22 | 真名表只用一个类型 | 原定公开集合与 SPI 原始表两个类型；实现发现一个集合加两个 SPI 方法就能同时服务建索引与直接读内存，32 位缓存也不用另写 |
 | 2026-12-22 | 打开 `.symbols` 前先核对它是否完整 | 被截断的文件会让 MachOKit 中止进程；只剩条目表的文件曾被当成「读得到真名」，RuntimeViewer 会把缺名字的结果存进有名字的目录 |
+| 2026-12-22 | 抬 ABI 基线的格式版本 | 实测旧版与新版的 WidgetKit 基线互比，同一个二进制报成破坏 ABI；拒收旧基线是本项目遇到同类变化的惯例 |
+| 2026-12-22 | 索引的缓存键不区分有没有 `.symbols` | 要同一进程读两份相同的缓存才会碰到，而改公开枚举会让已发布的下游编不过；记入已裁决清单 A5 |
 | 2026-12-22 | 同一地址上有名字的符号优先于被抹名的 | iOS 26.0 的 GroupActivities 把一个导出函数先列成 `<redacted>`、又列了一次真名 |
 | 2026-12-22 | 不经 MachOKit 解析条目与名字 | 它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版 |

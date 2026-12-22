@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 import OSToolbox
 
 /// One opening of each dyld shared cache file that dependency locators search
@@ -62,7 +63,7 @@ enum SharedDyldCacheOpenings {
                 let cache = try FullDyldCache(url: url)
                 _ = cache.mappingInfos
                 _ = cache.mappingAndSlideInfos
-                _ = try? cache.symbolCache
+                _ = cache.hasUnmappedLocalSymbols
                 cacheReference.value = cache
                 return cache
             }
