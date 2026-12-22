@@ -1,0 +1,62 @@
+import Foundation
+import MachOKit
+
+/// A dyld shared cache in a temporary directory whose files are links to an
+/// archived cache's, except for the `.symbols` file, which the test chooses:
+/// what someone has who copied a cache without it, or beside the wrong one.
+///
+/// The directory is removed when the value is released.
+package final class LinkedDyldSharedCache {
+    /// The `.symbols` file to put beside the cache.
+    package enum SymbolFile {
+        case none
+        /// A link to the archived cache's own.
+        case original
+        /// A link to another cache's.
+        case linked(to: URL)
+        case contents(Data)
+    }
+
+    package let mainFileURL: URL
+
+    private let directoryURL: URL
+
+    package init(of archivedCache: DyldSharedCachePath, symbolFile: SymbolFile) throws {
+        let fileManager = FileManager.default
+        let directoryURL = fileManager.temporaryDirectory.appendingPathComponent("LinkedDyldSharedCache-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        self.directoryURL = directoryURL
+        let mainFileName = archivedCache.url.lastPathComponent
+        self.mainFileURL = directoryURL.appendingPathComponent(mainFileName)
+
+        let symbolFileName = mainFileName + ".symbols"
+        for fileURL in try fileManager.contentsOfDirectory(at: archivedCache.url.deletingLastPathComponent(), includingPropertiesForKeys: nil) {
+            let fileName = fileURL.lastPathComponent
+            guard fileName == mainFileName || fileName.hasPrefix(mainFileName + "."), fileName != symbolFileName else { continue }
+            try fileManager.createSymbolicLink(at: directoryURL.appendingPathComponent(fileName), withDestinationURL: fileURL)
+        }
+        let symbolFileURL = directoryURL.appendingPathComponent(symbolFileName)
+        switch symbolFile {
+        case .none:
+            break
+        case .original:
+            try fileManager.createSymbolicLink(at: symbolFileURL, withDestinationURL: URL(fileURLWithPath: archivedCache.path + ".symbols"))
+        case .linked(let targetURL):
+            try fileManager.createSymbolicLink(at: symbolFileURL, withDestinationURL: targetURL)
+        case .contents(let contents):
+            try contents.write(to: symbolFileURL)
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directoryURL)
+    }
+}
+
+extension DyldSharedCachePath {
+    /// Whether the cache's main file is there: the archive is a volume that
+    /// need not be mounted.
+    package var isAvailable: Bool {
+        FileManager.default.fileExists(atPath: path)
+    }
+}
