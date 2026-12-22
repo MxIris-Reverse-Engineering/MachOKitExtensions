@@ -180,8 +180,8 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
   <h1><span class="proposal-number">Draft</span> 读出真机 dyld shared cache 的本地符号名</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-accepted">Accepted</span></dd></div>
-    <div><dt>最后更新</dt><dd>2026-12-22</dd></div>
+    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-23</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
     <div><dt>涉及仓库</dt><dd>MachOKit、MachOKitExtensions、swift-disassembler、MachOSwiftSection、RuntimeViewer</dd></div>
     <div><dt>原文</dt><dd><code>draft-device-cache-local-symbols.md</code></dd></div>
@@ -247,9 +247,9 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
     <rect class="group" x="10" y="165" width="980" height="235" rx="10"/>
     <text class="group-label" x="22" y="185">MachOKitExtensions</text>
-    <rect class="box-added" x="25" y="200" width="300" height="56" rx="6"/><text x="35" y="221">UnmappedLocalSymbolDirectory</text><text class="caption" x="35" y="240">one per cache: UUID check, sorted entries</text>
-    <rect class="box-added" x="350" y="200" width="300" height="56" rx="6"/><text x="360" y="221">MachOFile.unmappedLocalSymbols</text><text class="caption" x="360" y="240">one per image: MachOFile.Symbol collection</text>
-    <rect class="box-added" x="675" y="200" width="300" height="56" rx="6"/><text x="685" y="221">UnmappedLocalSymbolTable</text><text class="caption" x="685" y="240">one per image: nlist_64 + name pointers</text>
+    <rect class="box-added" x="25" y="200" width="300" height="56" rx="6"/><text x="35" y="221">UnmappedLocalSymbolDirectory</text><text class="caption" x="35" y="240">one per cache: sorted entries</text>
+    <rect class="box-added" x="350" y="200" width="300" height="56" rx="6"/><text x="360" y="221">MachOFile.unmappedLocalSymbols</text><text class="caption" x="360" y="240">picks the file, checks it, names per image</text>
+    <rect class="box-added" x="675" y="200" width="300" height="56" rx="6"/><text x="685" y="221">UnmappedLocalSymbols (SPI)</text><text class="caption" x="685" y="240">raw entries and name pointers</text>
     <rect class="box-changed" x="350" y="285" width="300" height="50" rx="6"/><text x="360" y="305">SymbolSweep</text><text class="caption" x="360" y="323">skips &lt;redacted&gt;, then real names</text>
     <rect class="box-changed" x="25" y="350" width="300" height="38" rx="6"/><text x="35" y="374">SymbolIndexStore (C / C++)</text>
     <rect class="box-kept" x="350" y="350" width="300" height="38" rx="6"/><text x="360" y="374">CPlusPlusSymbolIndexStore</text>
@@ -263,7 +263,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
     <rect class="group" x="510" y="435" width="480" height="195" rx="10"/>
     <text class="group-label" x="522" y="455">swift-disassembler</text>
-    <rect class="box-changed" x="675" y="470" width="300" height="56" rx="6"/><text x="685" y="491">CodeImage / ImageLinkEdit</text><text class="caption" x="685" y="510">+ forEachNamedSymbol(_:)</text>
+    <rect class="box-changed" x="675" y="470" width="300" height="56" rx="6"/><text x="685" y="491">CodeImage / ImageLinkEdit</text><text class="caption" x="685" y="510">+ forEachDefinedSymbol(_:)</text>
     <rect class="box-changed" x="525" y="560" width="140" height="56" rx="6"/><text class="caption" x="533" y="582">ImageFunctionTable</text><text class="caption" x="533" y="600">functions, refs</text>
     <rect class="box-changed" x="680" y="560" width="140" height="56" rx="6"/><text class="caption" x="688" y="582">NearestSymbolIndex</text><text class="caption" x="688" y="600">symbolicate</text>
     <rect class="box-changed" x="835" y="560" width="140" height="56" rx="6"/><text class="caption" x="843" y="582">Swift / ObjC / ivar</text><text class="caption" x="843" y="600">symbol lookups</text>
@@ -317,7 +317,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
     <li>主文件头写着 <code>symbolFileUUID</code> 且不为零时，读旁边的 <code>.symbols</code>；文件不在或 UUID 对不上，当作没有。</li>
     <li>否则主文件自带本地符号时，读主文件里的那份。</li>
     <li>都没有就是空表。普通文件、macOS 与模拟器缓存、进程内镜像走到这里，行为与现在相同。</li>
-    <li>每份缓存第一次被问到时，把全部条目读成一份按偏移排序的目录（四千多条，几十 KB），之后二分查找。目录只存数字，按缓存 UUID 在进程内保留。</li>
+    <li>每份缓存第一次被问到时，把全部条目读成一份按偏移排序的目录（四千多条，几十 KB），之后二分查找。目录只存数字，在进程内保留。</li>
     <li>文件是不可信输入：偏移、条数与名字下标先查越界，坏的条目当作没有，不 trap。</li>
   </ol>
   <p><strong>抹掉的条目不再当名字。</strong>所有遍历符号表的地方改为：跳过名为 <code>&lt;redacted&gt;</code> 的条目，再接着遍历真名表。没有真名表时，被抹的地址只说明「这里有个没名字的东西」：</p>
@@ -339,32 +339,38 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="map">
   <h2>改动地图</h2>
+  <p>文件只写文件名，完整路径见原文。</p>
   <div class="table-wrap">
   <table>
     <thead><tr><th>文件 / 类型</th><th>动作</th><th>改什么</th><th>为什么</th><th>步骤</th></tr></thead>
     <tbody>
       <tr><td><strong>MachOKit</strong> <code>DyldCacheLocalSymbolsInfo.swift</code> · <code>is64BitEntryFormat(in:)</code></td><td><span class="tag tag-changed">修改</span></td><td>按主文件头 <code>mappingOffset</code> 是否到达 <code>symbolFileUUID</code> 判断，不再看架构</td><td>iOS 14 及更早的 64 位缓存用 12 字节条目</td><td class="numeric">1</td></tr>
+      <tr><td><strong>MachOKit</strong> <code>DyldCache.swift</code> · <code>init(url:)</code></td><td><span class="tag tag-changed">修改</span></td><td>文件短得放不下文件头时抛错，不再中止进程</td><td>下载或复制中断会在缓存旁留下这样的 <code>.symbols</code></td><td class="numeric">1</td></tr>
       <tr><td><strong>MachOKit</strong> <code>DyldCacheLocalSymbolsEntryFormatTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>新旧各架构缓存的条目首尾相接、总数对得上</td><td>钉住格式判断</td><td class="numeric">1</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbolDirectory</code></td><td><span class="tag tag-added">新增</span></td><td>一份缓存的条目目录：选文件、核对 UUID、排序、二分、越界检查，按缓存 UUID 保留</td><td>避免每个镜像线性查找</td><td class="numeric">2</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbolTable</code></td><td><span class="tag tag-added">新增</span></td><td>一个镜像的真名表，给原始 <code>nlist_64</code> 与名字指针，并持有所在文件</td><td>swift-disassembler 直接读内存，不能建 <code>String</code></td><td class="numeric">2</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>MachOFile+UnmappedLocalSymbols.swift</code></td><td><span class="tag tag-added">新增</span></td><td><code>MachOFile.unmappedLocalSymbols</code> 与判断抹名的函数</td><td>公开入口，32 位缓存也能用</td><td class="numeric">2</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>Package.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>MachOKit 下限抬到带修复的版本</td><td>依赖步骤 1</td><td class="numeric">2</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>SymbolSweep</code></td><td><span class="tag tag-changed">修改</span></td><td>两条采集腿都跳过 <code>&lt;redacted&gt;</code>、把它的偏移交给无名表；文件那条腿接着采真名表</td><td>C++ 与 Swift 索引由此得到真名</td><td class="numeric">3</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>SymbolTableRouting</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>tableForUnnamedSymbols</code>，默认 <code>nil</code></td><td>让 store 决定无名地址进哪张表</td><td class="numeric">3</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>CAndCPlusPlusSymbolTableRouting</code></td><td><span class="tag tag-changed">修改</span></td><td>无名地址进 <code>.boundaries</code></td><td><code>closestSymbols</code> 不再答错</td><td class="numeric">3</td></tr>
-      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbolTests</code>、<code>RedactedSymbolSweepTests</code></td><td><span class="tag tag-added">新增</span></td><td>见落地步骤的行为</td><td>—</td><td class="numeric">2、3</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbolDirectory.swift</code> · <code>UnmappedLocalSymbolDirectory</code></td><td><span class="tag tag-added">新增</span></td><td>一份缓存的条目目录：解析、排序、二分、越界检查，按缓存 UUID 与路径保留</td><td>避免每个镜像线性查找</td><td class="numeric">2</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbols.swift</code> · <code>UnmappedLocalSymbols</code></td><td><span class="tag tag-added">新增</span></td><td>一个镜像的真名表：公开的集合，加上给同族库的原始条目与名字指针（SPI）；持有所在文件；判断抹名的函数</td><td>32 位与 64 位缓存、建索引与直接读内存共用一个类型</td><td class="numeric">2</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>MachOFile+UnmappedLocalSymbols.swift</code></td><td><span class="tag tag-added">新增</span></td><td><code>MachOFile.unmappedLocalSymbols</code>：选文件，打开前核对 UUID 与各张表在不在文件内；<code>DyldCache.hasUnmappedLocalSymbols</code>：这份缓存的真名读不读得到</td><td>公开入口；后者给宿主区分同一份缓存的两种副本，也代替各处直接读 <code>symbolCache</code> 的提前打开</td><td class="numeric">2</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>SharedDyldCacheOpenings.swift</code>、<code>FullDyldCache+Cached.swift</code>，<strong>RuntimeViewer</strong> <code>RuntimeDriverKitSharedCache.swift</code>、<code>RuntimeExclaveKit.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>提前打开改问 <code>hasUnmappedLocalSymbols</code></td><td>直接读 <code>symbolCache</code> 遇到被截断的文件会中止进程</td><td class="numeric">2、6</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>LinkedDyldSharedCache.swift</code></td><td><span class="tag tag-added">新增</span></td><td>用符号链接拼出「缺 <code>.symbols</code>」「配错 <code>.symbols</code>」「<code>.symbols</code> 被截断」的缓存</td><td>测试夹具，公开给 swift-disassembler 的测试用</td><td class="numeric">2、4</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>SymbolSweep.swift</code> · <code>SymbolSweep</code></td><td><span class="tag tag-changed">修改</span></td><td>两条采集腿都跳过 <code>&lt;redacted&gt;</code>、把它的偏移交给无名表；文件那条腿接着采真名表</td><td>C++ 与 Swift 索引由此得到真名</td><td class="numeric">3</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>SymbolTableRouting.swift</code> · <code>SymbolTableRouting</code></td><td><span class="tag tag-changed">修改</span></td><td>新增 <code>tableForUnnamedSymbols</code>，默认 <code>nil</code></td><td>让 store 决定无名地址进哪张表</td><td class="numeric">3</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>SymbolIndexStore.swift</code> · <code>CAndCPlusPlusSymbolTableRouting</code></td><td><span class="tag tag-changed">修改</span></td><td>无名地址进 <code>.boundaries</code></td><td><code>closestSymbols</code> 不再答错</td><td class="numeric">3</td></tr>
+      <tr><td><strong>MachOKitExtensions</strong> <code>UnmappedLocalSymbolTests.swift</code>、<code>RedactedSymbolSweepTests.swift</code>、<code>DeviceCacheScopeTests.swift</code>、<code>IncompleteSymbolFileOpeningTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>见落地步骤的行为</td><td>—</td><td class="numeric">2、3</td></tr>
       <tr><td><strong>MachOKitExtensions</strong> <code>SymbolIndex.md</code></td><td><span class="tag tag-changed">修改</span></td><td>采集规则加上抹名条目与真名表</td><td>实现说明随代码走</td><td class="numeric">3</td></tr>
-      <tr><td><strong>swift-disassembler</strong> <code>CodeImage</code>、<code>ImageLinkEdit</code></td><td><span class="tag tag-changed">修改</span></td><td><code>CodeImage</code> 从文件建时取好真名表；<code>ImageLinkEdit</code> 新增 <code>forEachNamedSymbol</code> 与按次序取名</td><td>8 处循环共用一种遍历</td><td class="numeric">4</td></tr>
-      <tr><td><strong>swift-disassembler</strong> <code>ImageFunctionTable</code></td><td><span class="tag tag-changed">修改</span></td><td>起点与名字取自两张表，抹名条目仍算起点</td><td>函数清单与反汇编有真名</td><td class="numeric">4</td></tr>
-      <tr><td><strong>swift-disassembler</strong> <code>NearestSymbolIndex</code>、<code>CodeImageSet</code></td><td><span class="tag tag-changed">修改</span></td><td>改用 <code>forEachNamedSymbol</code></td><td><code>symbolicate</code> 与运行时辅助函数的识别</td><td class="numeric">4</td></tr>
-      <tr><td><strong>swift-disassembler</strong> ObjC 预筛、ivar 名、Swift 元数据名、Swift 类型索引、按类型查询</td><td><span class="tag tag-changed">修改</span></td><td>改用 <code>forEachNamedSymbol</code></td><td>按符号名查类型、类与 ivar</td><td class="numeric">4</td></tr>
-      <tr><td><strong>swift-disassembler</strong> <code>DeviceCacheLocalSymbolTests</code>、<code>NamedSymbolIterationTests</code></td><td><span class="tag tag-added">新增</span></td><td>见落地步骤的行为</td><td>—</td><td class="numeric">4</td></tr>
-      <tr><td><strong>swift-disassembler</strong> <code>README.md</code>、<code>CrossReferenceCore.md</code>、插件 skill</td><td><span class="tag tag-changed">修改</span></td><td>说明真机缓存要把 <code>.symbols</code> 放在旁边</td><td>少了这个文件就没有真名，用户要知道</td><td class="numeric">4</td></tr>
-      <tr><td><strong>MachOSwiftSection</strong> <code>MachOThunkEnvironment</code></td><td><span class="tag tag-changed">修改</span></td><td><code>ownRuntimeSymbolNamesByAddress</code> 接着遍历 <code>unmappedLocalSymbols</code></td><td>唯一绕过 <code>SymbolSweep</code> 的读取</td><td class="numeric">5</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>CodeImage.swift</code> · <code>CodeImage</code>、<code>ImageLinkEdit</code></td><td><span class="tag tag-changed">修改</span></td><td><code>CodeImage</code> 从文件建时取好真名表；<code>ImageLinkEdit</code> 新增 <code>forEachDefinedSymbol</code> 与按次序取名</td><td>9 处循环共用一种遍历</td><td class="numeric">4</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>ImageFunctionTable.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>起点与名字取自两张表，抹名条目仍算起点</td><td>函数清单与反汇编有真名</td><td class="numeric">4</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>NearestSymbolIndex.swift</code>、<code>Images/CodeImageSet.swift</code>、<code>Images/CodeImageSet+SymbolLookup.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>改用 <code>forEachDefinedSymbol</code>；最近的符号没有名字时答 <code>nil</code></td><td><code>symbolicate</code>、运行时辅助函数的识别、按符号名找地址</td><td class="numeric">4</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>ObjCCodeReferenceRecognizer+Prefiltering.swift</code>、<code>ObjCInstanceVariableNames.swift</code>，<code>SwiftMetadataNames.swift</code>、<code>SwiftTypeIndex.swift</code>，<code>CrossReferenceAnalyzer+SwiftTypes.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>改用 <code>forEachDefinedSymbol</code></td><td>按符号名查类型、类与 ivar</td><td class="numeric">4</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>DeviceCacheLocalSymbolTests.swift</code>、<code>DefinedSymbolIterationTests.swift</code></td><td><span class="tag tag-added">新增</span></td><td>见落地步骤的行为</td><td>—</td><td class="numeric">4</td></tr>
+      <tr><td><strong>swift-disassembler</strong> <code>README.md</code>、<code>CrossReferenceCore.md</code>、<code>AgentPlugins/</code> 的 skill</td><td><span class="tag tag-changed">修改</span></td><td>说明真机缓存要把 <code>.symbols</code> 放在旁边</td><td>少了这个文件就没有真名，用户要知道</td><td class="numeric">4</td></tr>
+      <tr><td><strong>MachOSwiftSection</strong> <code>MachOThunkEnvironment.swift</code> · <code>ownRuntimeSymbolNamesByAddress</code></td><td><span class="tag tag-changed">修改</span></td><td>接着遍历 <code>unmappedLocalSymbols</code></td><td>唯一绕过 <code>SymbolSweep</code> 的读取</td><td class="numeric">5</td></tr>
+      <tr><td><strong>MachOSwiftSection</strong> <code>ABISnapshotDocument.swift</code> · <code>currentFormatVersion</code> 与实现说明</td><td><span class="tag tag-changed">修改</span></td><td>13 → 14</td><td>旧基线会把真机镜像的每个私有类型报成一删一增</td><td class="numeric">5</td></tr>
+      <tr><td><strong>MachOSwiftSection</strong> <code>DeviceCacheLocalSymbolTests.swift</code>（新增）、<code>ArchivedIOSCacheThunkTests.swift</code>，<code>README.md</code> 与插件 skill</td><td><span class="tag tag-added">新增</span> <span class="tag tag-changed">修改</span></td><td>非公开成员进索引、镜像自己的运行时辅助函数有名字；说明 <code>.symbols</code> 要放在旁边</td><td>见落地步骤的行为</td><td class="numeric">5</td></tr>
       <tr><td><strong>MachOSwiftSection</strong> <code>Package.swift</code>、受影响的测试期望</td><td><span class="tag tag-changed">修改</span></td><td>抬 MachOKitExtensions 下限；iOS 缓存的期望输出按新结果更新，逐条确认是多了真名</td><td>输出会变</td><td class="numeric">5</td></tr>
-      <tr><td><strong>RuntimeViewer</strong> <code>RuntimeViewerCore/Package.swift</code> 与三份锁文件</td><td><span class="tag tag-changed">修改</span></td><td>抬下限与 pin</td><td>—</td><td class="numeric">6</td></tr>
-      <tr><td><strong>RuntimeViewer</strong> <code>RuntimeDerivedDataSystemIdentity</code> · <code>fileCache</code></td><td><span class="tag tag-changed">修改</span></td><td>目录名区分读没读到真名表</td><td>见提议方案</td><td class="numeric">6</td></tr>
-      <tr><td><strong>RuntimeViewer</strong> <code>Opening-Files.md</code>、<code>FileMode.md</code>、<code>DerivedData.md</code></td><td><span class="tag tag-changed">修改</span></td><td>说明 <code>.symbols</code> 的作用与目录名</td><td>用户手册与实现说明同批更新</td><td class="numeric">6</td></tr>
+      <tr><td><strong>RuntimeViewer</strong> <code>RuntimeViewerCore/Package.swift</code> 与三份工作区锁文件</td><td><span class="tag tag-changed">修改</span></td><td>抬下限与 pin</td><td>—</td><td class="numeric">6</td></tr>
+      <tr><td><strong>RuntimeViewer</strong> <code>RuntimeDerivedDataSystemIdentity.swift</code> · <code>fileCache</code>，<code>RuntimeDyldSharedCacheSummary.swift</code></td><td><span class="tag tag-changed">修改</span></td><td>目录名在读到真名时加 <code>-Symbols</code>；摘要记下读没读到</td><td>见提议方案</td><td class="numeric">6</td></tr>
+      <tr><td><strong>RuntimeViewer</strong> <code>DeviceCacheFileModeTests.swift</code>、<code>FileDerivedDataIdentityTests.swift</code></td><td><span class="tag tag-added">新增</span> <span class="tag tag-changed">修改</span></td><td>见落地步骤的行为</td><td>—</td><td class="numeric">6</td></tr>
+      <tr><td><strong>RuntimeViewer</strong> <code>Opening-Files.md</code>、<code>FileMode.md</code>、<code>Documentations/DerivedData.md</code></td><td><span class="tag tag-changed">修改</span></td><td>说明 <code>.symbols</code> 的作用与目录名</td><td>用户手册与实现说明同批更新</td><td class="numeric">6</td></tr>
     </tbody>
   </table>
   </div>
@@ -373,22 +379,29 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="steps">
   <h2>落地步骤</h2>
-  <p>每步的证据在实现时填进原文。</p>
   <details>
-    <summary>1. MachOKit 按文件头判断条目格式（依赖：无）</summary>
+    <summary>1. MachOKit 按文件头判断条目格式（已完成）</summary>
     <div class="details-body">
+      <p>改动地图里 MachOKit 的两行</p>
+      <p><strong>依赖</strong>：无</p>
+      <p><strong>行为</strong></p>
       <ul>
         <li>iOS 13、14 的 arm64e 缓存按 12 字节条目解析</li>
         <li>iOS 15 起的 arm64e 与 watchOS 的 armv7k、arm64_32 缓存按 16 字节条目解析</li>
         <li>每份缓存的条目首尾相接，条数之和等于符号总数</li>
         <li><code>entry(for:in:)</code> 对 iOS 14.0 的 UIKitCore 答出的区间，其地址都落在 UIKitCore 的段里</li>
+        <li>放不下文件头的文件打不开、抛错，不中止进程</li>
       </ul>
-      <p><strong>验收</strong>：先跑新测试看它在 iOS 14.0 上失败，修完 <code>swift test --filter DyldCacheLocalSymbolsEntryFormatTests</code> 退出码 0；没有挂载缓存卷的机器上测试跳过并说明原因。</p>
+      <p><strong>验收</strong>：先跑新测试看它在 iOS 14.0 上失败，修完 <code>swift test --filter DyldCacheLocalSymbolsEntryFormatTests</code> 退出码 0；没有挂载缓存卷的机器上测试跳过并说明原因</p>
+      <p><strong>证据</strong>：修前 5 个测试 10 处失败（iOS 13.0、14.0 与合成的 12 字节缓存），修后同一命令退出码 0、6 个全过。其余测试 86 个里 3 个失败，都是 <code>ArchiveFileTests</code> 找不到本机 Xcode 没有的 <code>libclang_rt.osx.a</code>，与改动无关</p>
     </div>
   </details>
   <details>
-    <summary>2. MachOKitExtensions 新增目录、真名表与公开入口（依赖：步骤 1）</summary>
+    <summary>2. MachOKitExtensions 新增目录、真名表与公开入口（已完成）</summary>
     <div class="details-body">
+      <p><code>UnmappedLocalSymbols/</code> 三个文件与测试夹具</p>
+      <p><strong>依赖</strong>：无</p>
+      <p><strong>行为</strong></p>
       <ul>
         <li>iOS 26.0 QuartzCore 的 <code>unmappedLocalSymbols</code> 有 17,498 条，含 <code>0x183a45d18</code> 处的 <code>prepare_sublayer0</code></li>
         <li>每个 <code>&lt;redacted&gt;</code> 地址都能在真名表里找到名字</li>
@@ -396,14 +409,20 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li><code>.symbols</code> 不在、UUID 不符时答空集合</li>
         <li>普通文件、macOS 缓存的镜像答空集合，不触碰文件系统里的 <code>.symbols</code></li>
         <li>条目的起点、条数或名字下标越界时跳过，不 trap</li>
+        <li><code>.symbols</code> 被截断（0 字节、只剩文件头、只剩条目表）时答空集合，<code>hasUnmappedLocalSymbols</code> 为假</li>
+        <li>别的文件拿这份缓存查依赖时，被截断的 <code>.symbols</code> 不影响打开</li>
         <li>遍历整个缓存的镜像，<code>.symbols</code> 只打开一次</li>
       </ul>
-      <p><strong>验收</strong>：<code>swift test --filter UnmappedLocalSymbolTests</code> 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存。</p>
+      <p><strong>验收</strong>：<code>swift test --filter UnmappedLocalSymbolTests</code> 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存</p>
+      <p><strong>证据</strong>：<code>swift test --filter UnmappedLocalSymbolTests</code> 退出码 0，11 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名</p>
     </div>
   </details>
   <details>
-    <summary>3. SymbolSweep 用上真名（依赖：步骤 2）</summary>
+    <summary>3. <code>SymbolSweep</code> 用上真名（已完成）</summary>
     <div class="details-body">
+      <p><code>SymbolSweep</code>、<code>SymbolTableRouting</code>、<code>SymbolIndexStore</code> 与实现说明</p>
+      <p><strong>依赖</strong>：步骤 2</p>
+      <p><strong>行为</strong></p>
       <ul>
         <li>iOS 26.0 QuartzCore 的 C++ 索引含非导出的 <code>CA::Render::Updater</code> 成员</li>
         <li>索引里没有名为 <code>&lt;redacted&gt;</code> 的符号</li>
@@ -411,48 +430,66 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>iOS 缓存镜像的 <code>hasLocalSymbols</code> 为真</li>
         <li>macOS 27.2 的 AppKit 索引，行数、偏移与名字和改动前逐项相同</li>
       </ul>
-      <p><strong>验收</strong>：<code>swift test --filter 'RedactedSymbolSweepTests|SymbolSweepTests|SymbolIndexStoreTests'</code> 退出码 0；<code>symbolIndexCensusOfALargeImage</code> 对 iOS 26.0 UIKitCore 改动前后各跑一次，记下行数、内存与耗时。</p>
+      <p><strong>验收</strong>：<code>swift test --filter 'RedactedSymbolSweepTests|DeviceCacheScopeTests|SymbolSweepTests|SymbolIndexStoreTests'</code> 退出码 0；用一次性的普查测试对 iOS 26.0 UIKitCore、macOS 27.2 AppKit 与 QuartzCore 改动前后各跑一次，记下行数、内存、耗时与内容摘要</p>
+      <p><strong>证据</strong>：上述测试修前 8 处失败，修后退出码 0。UIKitCore 由 3,922 行、6.0 MB、0.09 秒变为 252,657 行、30.2 MB、0.32 秒；AppKit、QuartzCore 的摘要前后相同（<code>b5b1ba74f8d17e2a</code>、<code>cb90d0268a8322e3</code>）。全套只有 <code>cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore</code> 失败，<code>main</code> 上单跑同样失败</p>
     </div>
   </details>
   <details>
-    <summary>4. swift-disassembler 用上真名（依赖：步骤 2）</summary>
+    <summary>4. swift-disassembler 用上真名（已完成）</summary>
     <div class="details-body">
+      <p>改动地图里 swift-disassembler 的各行</p>
+      <p><strong>依赖</strong>：步骤 2</p>
+      <p><strong>行为</strong></p>
       <ul>
         <li><code>functions</code> 在 iOS 26.0 的 QuartzCore 与 CoreBluetooth 上不再有「<code>.symbols</code> 里有名字却显示无名」的函数</li>
-        <li><code>symbolicate 0x183a45d18</code> 答出 <code>CA::Render::Updater::prepare_sublayer0</code></li>
+        <li><code>symbolicate 0x183a45d18</code> 答出 <code>prepare_sublayer0</code> 的真名（C++ 名照旧印修饰过的写法）</li>
         <li><code>disassemble --name</code> 能按非导出函数的名字找到它</li>
+        <li>没有 <code>.symbols</code> 的同一份缓存，<code>functions</code> 的输出逐字节不变</li>
         <li>经间接符号表解析的桩，名字与改动前相同</li>
         <li>macOS 27.2 缓存上 <code>functions</code> 与 <code>symbolicate</code> 的输出逐字节不变</li>
       </ul>
-      <p><strong>验收</strong>：改动前后各存一份 <code>functions --json</code>（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较：iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 <code>cmp</code> 无差异；测试 <code>DeviceCacheLocalSymbolTests|NamedSymbolIterationTests</code> 退出码 0。</p>
+      <p><strong>验收</strong>：改动前后各存一份 <code>functions --json</code>（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 <code>cmp</code> 无差异；测试 <code>DeviceCacheLocalSymbolTests|DefinedSymbolIterationTests</code> 退出码 0</p>
+      <p><strong>证据</strong>：iOS 26.0 的无名函数 7,715 → 0（QuartzCore）、984 → 0（CoreBluetooth）；macOS 27.2 的 QuartzCore、CoreBluetooth、SwiftUI三份 <code>functions --json</code> <code>cmp</code> 无差异；没有 <code>.symbols</code> 的同一份缓存输出不变。整份 macOS 缓存的 <code>refs --symbol</code> 前后都约 1.5 秒 CPU。全部测试 target 退出码 0（1,532 个测试）</p>
     </div>
   </details>
   <details>
-    <summary>5. MachOSwiftSection 接上（依赖：步骤 3）</summary>
+    <summary>5. MachOSwiftSection 接上（已完成）</summary>
     <div class="details-body">
+      <p><code>MachOThunkEnvironment</code>、<code>Package.swift</code> 与受影响的期望</p>
+      <p><strong>依赖</strong>：步骤 3</p>
+      <p><strong>行为</strong></p>
       <ul>
-        <li>iOS 26.0 SwiftUI 的非公开成员能对上符号</li>
+        <li>iOS 26.0 的 <code>ObservationRegistrar.State.cancel(_:)</code>（私有成员）进 Swift 索引，且知道它没有导出</li>
+        <li>镜像的 <code>hasLocalSwiftSymbols</code> 为真</li>
         <li><code>ownRuntimeSymbolNamesByAddress</code> 在 iOS 缓存上找得到本地的运行时辅助函数</li>
         <li>macOS 27.2 的 <code>swift-section interface</code> 输出逐字节不变</li>
+        <li>旧格式的 ABI 基线被拒收，不会误报</li>
       </ul>
-      <p><strong>验收</strong>：<code>swift-section interface</code> 对 iOS 26.0 与 macOS 27.2 的 SwiftUI 改动前后各出一份：macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0。</p>
+      <p><strong>验收</strong>：<code>swift-section interface</code> 对 iOS 26.0 与 macOS 27.2 的 SwiftUI、WidgetKit、Observation 改动前后各出一份 → macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0</p>
+      <p><strong>证据</strong>：macOS 27.2 的三份接口 <code>cmp</code> 无差异。iOS 26.0：SwiftUI 64,834 → 113,178 行，3,671 个空壳声明有了内容，属性写法变准，没有少任何类型；Observation 138 → 198 行，多出非公开成员；WidgetKit 6,962 → 6,965 行，两个同名私有类型分开了。<code>swift test --skip IntegrationTests</code> 退出码 0（2,705 个测试）；抬格式版本后重跑 SwiftDiffing、SwiftSectionKit、SwiftSectionCommand 三组，退出码 0</p>
     </div>
   </details>
   <details>
-    <summary>C1. 检查点：两个命令行工具对同一个地址说同一个名字（依赖：步骤 4、5）</summary>
+    <summary>C1. 检查点：两个命令行工具对同一个地址说同一个名字</summary>
     <div class="details-body">
-      <p><strong>验收</strong>：在 iOS 26.0、15.4、14.0 与 watchOS 26.6 上，各挑一个 Swift 镜像的 20 个非导出函数，<code>swift-disassembler symbolicate</code> 与 <code>swift-section</code> 打印的成员地址所对应的名字一致。</p>
+      <p>依赖：步骤 4、5</p>
+      <p><strong>验收</strong>：在 iOS 26.0、15.4、14.0 与 watchOS 26.6 上，各挑一个 Swift 镜像的 20 个非导出函数，<code>swift-section</code> 打印的成员地址、<code>swift-disassembler symbolicate</code> 的名字都与独立解析的 <code>.symbols</code> 内容一致</p>
+      <p><strong>证据</strong>：iOS 三份取 SwiftUI，两个工具各 20/20 一致。watchOS 26.6 的 SwiftUI 被 Apple 剥空（条目在、条数为 0），改取 WorkoutUI，<code>swift-section</code> 20/20；swift-disassembler 只读 arm64，不支持 arm64_32，未比</p>
     </div>
   </details>
   <details>
-    <summary>6. RuntimeViewer 接上（依赖：步骤 3、5）</summary>
+    <summary>6. RuntimeViewer 接上（已完成）</summary>
     <div class="details-body">
+      <p>改动地图里 RuntimeViewer 的各行</p>
+      <p><strong>依赖</strong>：步骤 3、5</p>
+      <p><strong>行为</strong></p>
       <ul>
         <li>文件引擎打开 iOS 26.0 缓存，QuartzCore 的 C++ 对象包含非导出的类与命名空间</li>
         <li>有与没有 <code>.symbols</code> 的同一份缓存，派生数据写进不同目录</li>
         <li>本机与 DriverKit 的派生数据目录名不变</li>
       </ul>
-      <p><strong>验收</strong>：RuntimeViewerCore 新测试用 <code>.file</code> 引擎列出 QuartzCore 的 C++ 对象并核对，两种构建配置下退出码 0；Tuist 或 Xcode 构建通过。要你看：在 App 里打开 iOS 26.0 缓存，QuartzCore 的 C++ 列表是否正常、打开速度能否接受。</p>
+      <p><strong>验收</strong>：RuntimeViewerCore 新测试用 <code>.file</code> 引擎列出 QuartzCore 的 C++ 对象并核对，两种构建配置下退出码 0；Tuist 或 Xcode 构建通过。要你看：在 App 里打开 iOS 26.0 缓存，QuartzCore 的 C++ 列表是否正常、打开速度能否接受</p>
+      <p><strong>证据</strong>：<code>DeviceCacheFileModeTests</code>、<code>FileDerivedDataIdentityTests</code> 等新测试退出码 0。RuntimeViewerCore 全套在两种构建配置下各有一批等待超时（同机多个会话在编译，负载 50–100），这些 suite 单独重跑全部通过。App 构建见「实测结果」；界面与打开速度：要你看</p>
     </div>
   </details>
 </section>
@@ -463,9 +500,10 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <p>纯新增。<code>SymbolTableRouting</code> 新增的要求有默认实现，MachOSwiftSection 现有的 routing 不用改。MachOKit 的 <code>is64BitEntryFormat(in:)</code> 签名不变，只改了 iOS 14 及更早 64 位缓存的答案。</p>
   <h3>下游影响</h3>
   <ul>
-    <li>发布顺序：MachOKit → MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。</li>
-    <li><strong>输出会变</strong>：真机缓存上，<code>swift-disassembler</code> 的函数清单、反汇编与引用多出名字；<code>swift-section</code> 的接口、<code>dump</code> 与 ABI 快照可能多出成员的符号信息。用旧版本生成的 iOS ABI 基线与新版本比较时，差异里会混进「新认出来的」内容，基线要重新生成。</li>
-    <li><strong>内存与耗时</strong>：真机缓存镜像的索引行数约翻倍（UIKitCore 多 14 万行以上），文件的名字要复制进索引。数字在实现时量，写进实测结果。</li>
+    <li>发布顺序：MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。MachOKit 的修复是独立的补丁版本，不挡别的库。</li>
+    <li><strong><code>.symbols</code> 不完整</strong>：MachOKit 已发布的版本打开它会中止进程，本库在打开前自己核对，不靠 MachOKit 的修复。</li>
+    <li><strong>输出会变</strong>：真机缓存上，<code>swift-disassembler</code> 的函数清单、反汇编与引用多出名字；<code>swift-section</code> 的接口、<code>dump</code> 多出非公开成员与各种访问器，iOS 26.0 的 SwiftUI 接口由 64,834 行变为 113,178 行。ABI 基线的格式版本由 13 抬到 14，旧基线一律拒收、要重新生成：私有类型多了区分标记，旧基线与新版比同一个二进制会报成「破坏 ABI」。</li>
+    <li><strong>内存与耗时</strong>：真机缓存镜像的索引与 macOS 的一样大了，数字见实测结果。</li>
   </ul>
   <h3>文档与示例</h3>
   <p>各库 release note 写一句：读 iOS、watchOS 等真机缓存时，本地符号显示真名，前提是 <code>.symbols</code> 文件与缓存放在一起。</p>
@@ -476,101 +514,116 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
   <details>
     <summary>MachOKit：条目格式</summary>
     <div class="details-body">
-<pre><code><span class="token-keyword">public func</span> is64BitEntryFormat(in cache: <span class="token-keyword">any</span> <span class="token-type">DyldCacheRepresentable</span>) -&gt; <span class="token-type">Bool</span> {
+<pre><code><span class="token-keyword">public</span> <span class="token-keyword">func</span> is64BitEntryFormat(<span class="token-keyword">in</span> cache: <span class="token-keyword">any</span> <span class="token-type">DyldCacheRepresentable</span>) -&gt; <span class="token-type">Bool</span> {
     cache.mainCacheHeader.hasProperty(\.symbolFileUUID)
 }</code></pre>
-      <p><code>hasProperty</code> 比较的就是 <code>mappingOffset</code> 与字段的结束位置。要用主文件头判断，<code>.symbols</code> 自己的文件头不作数；<code>mainCacheHeader</code> 已是 <code>DyldCacheRepresentable</code> 的要求。</p>
+  <p><code>hasProperty</code> 比较的就是 <code>mappingOffset</code> 与字段的结束位置。要用主文件头判断，<code>.symbols</code> 自己的文件头不作数；<code>mainCacheHeader</code> 已是 <code>DyldCacheRepresentable</code> 的要求。</p>
     </div>
   </details>
   <details>
     <summary>MachOKitExtensions：公开入口</summary>
     <div class="details-body">
 <pre><code><span class="token-keyword">extension</span> <span class="token-type">MachOFile</span> {
-    <span class="token-comment">/// The symbols a device's dyld shared cache keeps out of the memory it
-    /// maps, for this image: the local symbols its own symbol table lists as
-    /// `&lt;redacted&gt;`, under their real names.
-    ///
-    /// They come from the `.symbols` file beside the cache, or, before iOS 15,
-    /// from the end of the cache file itself. Empty for a file not read from a
-    /// cache, for a cache that keeps its local symbols in each image (macOS,
-    /// the simulators), and when the `.symbols` file is missing or belongs to
-    /// another cache.</span>
-    <span class="token-keyword">public var</span> unmappedLocalSymbols: <span class="token-type">AnyRandomAccessCollection</span>&lt;<span class="token-type">MachOFile</span>.<span class="token-type">Symbol</span>&gt; { <span class="token-keyword">get</span> }
-}</code></pre>
-      <p><code>unmapped</code> 沿用 dyld 与 MachOKit 对这份符号的叫法。返回类型与 MachOKit 的 <code>MachOFile.symbols</code> 相同，两张表可以用同一个循环体处理。</p>
+    <span class="token-comment">/// The symbols a device's dyld shared cache keeps out of the memory it</span>
+    <span class="token-comment">/// maps, for this image: the local symbols its own symbol table lists as</span>
+    <span class="token-comment">/// `&lt;redacted&gt;`, under their real names.</span>
+    <span class="token-comment">///</span>
+    <span class="token-comment">/// They come from the `.symbols` file beside the cache or, before iOS 15,</span>
+    <span class="token-comment">/// from the end of the cache file itself. Empty for a file not read from a</span>
+    <span class="token-comment">/// cache, for a cache that keeps its local symbols in each image (macOS,</span>
+    <span class="token-comment">/// the simulators), and when the `.symbols` file is missing or belongs to</span>
+    <span class="token-comment">/// another cache.</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> unmappedLocalSymbols: <span class="token-type">UnmappedLocalSymbols</span> { <span class="token-keyword">get</span> }
+}
+
+<span class="token-keyword">extension</span> <span class="token-type">DyldCache</span> {
+    <span class="token-comment">/// Whether the names of the local symbols this cache keeps out of its</span>
+    <span class="token-comment">/// images can be read.</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> hasUnmappedLocalSymbols: <span class="token-type">Bool</span> { <span class="token-keyword">get</span> }
+}
+
+<span class="token-keyword">extension</span> <span class="token-type">FullDyldCache</span> {
+    <span class="token-comment">/// `DyldCache.hasUnmappedLocalSymbols`. Ask this before sharing the cache</span>
+    <span class="token-comment">/// between threads, instead of reading `symbolCache`.</span>
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> hasUnmappedLocalSymbols: <span class="token-type">Bool</span> { <span class="token-keyword">get</span> }
+}
+
+<span class="token-keyword">public</span> <span class="token-keyword">struct</span> <span class="token-type">UnmappedLocalSymbols</span>: <span class="token-type">RandomAccessCollection</span>, <span class="token-macro">@unchecked</span> <span class="token-type">Sendable</span> {
+    <span class="token-keyword">public</span> <span class="token-keyword">struct</span> <span class="token-type">Element</span>: <span class="token-type">Hashable</span>, <span class="token-type">Sendable</span> {
+        <span class="token-keyword">public</span> <span class="token-keyword">let</span> name: <span class="token-type">String</span>
+        <span class="token-keyword">public</span> <span class="token-keyword">let</span> address: <span class="token-type">UInt64</span>      <span class="token-comment">// unslid</span>
+        <span class="token-keyword">public</span> <span class="token-keyword">let</span> sectionNumber: <span class="token-type">Int</span>   <span class="token-comment">// from 1</span>
+    }
+
+    <span class="token-comment">/// The symbol table entry at `position`, a 32-bit cache's widened.</span>
+    <span class="token-macro">@_spi</span>(<span class="token-type">Internals</span>) <span class="token-keyword">public</span> <span class="token-keyword">func</span> entry(at position: <span class="token-type">Int</span>) -&gt; nlist_64
+
+    <span class="token-comment">/// The name where the file holds it; `nil` when its index lies outside.</span>
+    <span class="token-macro">@_spi</span>(<span class="token-type">Internals</span>) <span class="token-keyword">public</span> <span class="token-keyword">func</span> name(ofSymbolAt position: <span class="token-type">Int</span>) -&gt; <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;?
+}
+
+<span class="token-macro">@_spi</span>(<span class="token-type">Internals</span>) <span class="token-keyword">public</span> <span class="token-keyword">func</span> isRedactedSymbolName(_ name: <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;) -&gt; <span class="token-type">Bool</span></code></pre>
+  <ul>
+    <li><code>unmapped</code> 沿用 dyld 与 MachOKit 对这份符号的叫法。</li>
+    <li>不返回 MachOKit 的 <code>MachOFile.Symbol</code>：它读名字不查越界，构造器也不公开。</li>
+    <li>值里持有所在的缓存文件，指针在值活着时有效。</li>
+    <li>打开 <code>.symbols</code> 之前先映射它、核对文件头的 UUID，以及映射表与本地符号头在不在文件内。不用 <code>FileHandle</code> 会抛错的读法：它要 macOS 10.15.4，高于本包的最低版本。</li>
+  </ul>
     </div>
   </details>
   <details>
-    <summary>MachOKitExtensions：给同族库的原始表与目录</summary>
+    <summary>MachOKitExtensions：目录</summary>
     <div class="details-body">
-<pre><code><span class="token-comment">/// One image's unmapped local symbols, read where the cache file is mapped.
-/// 64-bit caches only.</span>
-<span class="token-macro">@_spi</span>(Internals)
-<span class="token-keyword">public struct</span> <span class="token-type">UnmappedLocalSymbolTable</span>: <span class="token-macro">@unchecked</span> <span class="token-type">Sendable</span> {
-    <span class="token-keyword">public let</span> symbols: <span class="token-type">UnsafeBufferPointer</span>&lt;<span class="token-type">nlist_64</span>&gt;
-
-    <span class="token-comment">/// `nil` when the symbol's name index lies past the string table.</span>
-    <span class="token-keyword">public func</span> name(ofSymbolAt index: <span class="token-type">Int</span>) -&gt; <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;?
-
-    <span class="token-comment">/// `nil` when `machOFile` has none; see `MachOFile.unmappedLocalSymbols`.</span>
-    <span class="token-keyword">public init</span>?(of machOFile: <span class="token-type">MachOFile</span>)
-
-    <span class="token-comment">/// Keeps the file the pointers lead into mapped.</span>
-    <span class="token-keyword">private let</span> symbolCache: <span class="token-type">DyldCache</span>
-}
-
-<span class="token-comment">/// Whether a symbol table spells this name for a symbol whose real one the
-/// shared cache builder took out.</span>
-<span class="token-macro">@_spi</span>(Internals)
-<span class="token-keyword">public func</span> isRedactedSymbolName(<span class="token-keyword">_</span> name: <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;) -&gt; <span class="token-type">Bool</span></code></pre>
-      <p>目录是内部类型：</p>
 <pre><code><span class="token-keyword">struct</span> <span class="token-type">UnmappedLocalSymbolDirectory</span>: <span class="token-type">Sendable</span> {
-    <span class="token-keyword">private struct</span> <span class="token-type">Entry</span> { <span class="token-keyword">let</span> imageOffset: <span class="token-type">UInt64</span>; <span class="token-keyword">let</span> startIndex: <span class="token-type">Int</span>; <span class="token-keyword">let</span> count: <span class="token-type">Int</span> }
-    <span class="token-keyword">private let</span> entries: [<span class="token-type">Entry</span>]            <span class="token-comment">// ascending by imageOffset</span>
-
-    <span class="token-keyword">init</span>?(cache: <span class="token-type">FullDyldCache</span>)
-    <span class="token-keyword">func</span> symbolRange(of machOFile: <span class="token-type">MachOFile</span>) -&gt; <span class="token-type">Range</span>&lt;<span class="token-type">Int</span>&gt;?
+    <span class="token-keyword">init</span>?(cacheFile: <span class="token-type">DyldCache</span>, mainHeader: <span class="token-type">DyldCacheHeader</span>)
+    <span class="token-keyword">func</span> symbolRange(of machOFile: <span class="token-type">MachOFile</span>, sharedRegionStart: <span class="token-type">UInt64</span>) -&gt; <span class="token-type">Range</span>&lt;<span class="token-type">Int</span>&gt;?
+    <span class="token-keyword">static</span> <span class="token-keyword">func</span> directory(ofCache mainCache: <span class="token-type">DyldCache</span>, cacheFile: (_ mainCache: <span class="token-type">DyldCache</span>) -&gt; <span class="token-type">DyldCache</span>?) -&gt; <span class="token-type">UnmappedLocalSymbolDirectory</span>?
 }</code></pre>
-      <ul>
-        <li>键：16 字节条目用 <code>__TEXT</code> 地址减 <code>sharedRegionStart</code>，12 字节条目用镜像头在缓存文件里的偏移。</li>
-        <li>保留在一个进程级的 <code>Mutex&lt;[UUID: UnmappedLocalSymbolDirectory?]&gt;</code> 里，键是主文件头的 UUID。没有真名表的缓存也记下 <code>nil</code>，不反复查文件系统。</li>
-        <li><code>.symbols</code> 每份缓存只打开一次：走 <code>FullDyldCache.symbolCache</code> 已有的记忆，不为每个镜像另开。</li>
-      </ul>
+  <ul>
+    <li>直接解析文件字节，每一步先查越界，不经 MachOKit 遇到坏数据会 trap 的读取。条目格式的判断与步骤 1 是同一条规则，所以本库不必等 MachOKit 发版。</li>
+    <li>键：16 字节条目用 <code>__TEXT</code> 地址减 <code>sharedRegionStart</code>，12 字节条目用镜像头在缓存文件里的偏移。</li>
+    <li>按「主文件头的 UUID 加主文件路径」在进程内保留。带路径，是因为同一份缓存的两个副本可能一个有 <code>.symbols</code>、一个没有。没有真名表的缓存也记下 <code>nil</code>，不反复查文件系统。</li>
+    <li><code>.symbols</code> 每份缓存只打开一次：有 <code>FullDyldCache</code> 就用它记住的 <code>symbolCache</code>，否则用主缓存对象的。</li>
+  </ul>
     </div>
   </details>
   <details>
     <summary>MachOKitExtensions：采集</summary>
     <div class="details-body">
-<pre><code><span class="token-keyword">public protocol</span> <span class="token-type">SymbolTableRouting</span>: <span class="token-type">Sendable</span> {
-    <span class="token-comment">// existing requirements unchanged
+<pre><code><span class="token-keyword">public</span> <span class="token-keyword">protocol</span> <span class="token-type">SymbolTableRouting</span>: <span class="token-type">Sendable</span> {
+    <span class="token-comment">// existing requirements unchanged</span>
 
-    /// The table that keeps where a symbol sits whose name the image does not
-    /// give, or `nil` to keep nothing. Asked for a dyld shared cache's
-    /// `&lt;redacted&gt;` entries; the table must be a `sortedOffsetsOnly` one.</span>
+    <span class="token-comment">/// The table that keeps where a symbol sits whose name the image does not</span>
+    <span class="token-comment">/// give, or `nil` to keep nothing. Asked for a dyld shared cache's</span>
+    <span class="token-comment">/// `&lt;redacted&gt;` entries; the table must be a `sortedOffsetsOnly` one.</span>
     <span class="token-keyword">var</span> tableForUnnamedSymbols: <span class="token-type">Table</span>? { <span class="token-keyword">get</span> }
 }
 
 <span class="token-keyword">extension</span> <span class="token-type">SymbolTableRouting</span> {
-    <span class="token-keyword">public var</span> tableForUnnamedSymbols: <span class="token-type">Table</span>? { <span class="token-keyword">nil</span> }
+    <span class="token-keyword">public</span> <span class="token-keyword">var</span> tableForUnnamedSymbols: <span class="token-type">Table</span>? { <span class="token-keyword">nil</span> }
 }</code></pre>
-      <p>真名表里的条目走文件那条腿现有的代码：<code>isLocal</code> 为真，所以 <code>SweptSymbolTable.hasLocalSymbols</code> 在 iOS 缓存上由假变真，依赖它判断「这个镜像剥没剥本地符号」的代码随之得到正确答案。</p>
+  <p>真名表里的条目走文件那条腿现有的代码：<code>isLocal</code> 为真，所以 <code>SweptSymbolTable.hasLocalSymbols</code> 在 iOS 缓存上由假变真，依赖它判断「这个镜像剥没剥本地符号」的代码随之得到正确答案。</p>
     </div>
   </details>
   <details>
     <summary>swift-disassembler：统一遍历</summary>
     <div class="details-body">
 <pre><code><span class="token-keyword">extension</span> <span class="token-type">ImageLinkEdit</span> {
-    <span class="token-comment">/// Calls `body` for every symbol defined in a section that has a name:
-    /// `LC_SYMTAB`'s, less the redacted ones, then the image's unmapped local
-    /// symbols. `order` counts through both and is what
-    /// `name(ofSymbolAtOrder:)` takes.</span>
-    <span class="token-macro">@_spi</span>(Internals) <span class="token-keyword">public func</span> forEachNamedSymbol(
-        <span class="token-keyword">_</span> body: (<span class="token-keyword">_</span> entry: <span class="token-type">nlist_64</span>, <span class="token-keyword">_</span> name: <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;, <span class="token-keyword">_</span> order: <span class="token-type">UInt32</span>) -&gt; <span class="token-type">Void</span>
+    <span class="token-comment">/// Calls `body` for each symbol the image defines in a section: those of</span>
+    <span class="token-comment">/// `symbols`, then the local ones its dyld shared cache keeps apart.</span>
+    <span class="token-comment">/// `name` is `nil` for a symbol listed as `&lt;redacted&gt;` when the cache's</span>
+    <span class="token-comment">/// names cannot be read. `order` counts through both tables.</span>
+    <span class="token-macro">@_spi</span>(<span class="token-type">Internals</span>) <span class="token-keyword">public</span> <span class="token-keyword">func</span> forEachDefinedSymbol(
+        _ body: (_ entry: nlist_64, _ name: <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;?, _ order: <span class="token-type">UInt32</span>) -&gt; <span class="token-type">Void</span>
     )
 
-    <span class="token-macro">@_spi</span>(Internals) <span class="token-keyword">public func</span> name(ofSymbolAtOrder order: <span class="token-type">UInt32</span>) -&gt; <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;?
+    <span class="token-macro">@_spi</span>(<span class="token-type">Internals</span>) <span class="token-keyword">public</span> <span class="token-keyword">func</span> name(ofSymbolAtOrder order: <span class="token-type">UInt32</span>) -&gt; <span class="token-type">UnsafePointer</span>&lt;<span class="token-type">CChar</span>&gt;?
 }</code></pre>
-      <p><code>order</code> 小于 <code>symbols.count</code> 时指 <code>LC_SYMTAB</code>，其余减去它之后指真名表。<code>NearestSymbolIndex</code> 现在就用 <code>UInt32</code> 的次序存引用，改动只在取名的闭包里。<code>ImageFunctionTable</code> 另外还要遍历抹名条目来取起点，所以它自己循环 <code>symbols</code>，名字部分用真名表补。</p>
+  <ul>
+    <li>有真名表时跳过 <code>&lt;redacted&gt;</code>，每个符号只给一次；没有时照给、名字为 <code>nil</code>，函数表靠它得到函数起点。</li>
+    <li><code>order</code> 小于 <code>symbols.count</code> 时指 <code>LC_SYMTAB</code>，其余减去它之后指真名表。</li>
+    <li>真名表由 <code>CodeImage</code> 持有：函数表存的是指进 <code>.symbols</code> 映射的名字指针，镜像活着映射就在。</li>
+  </ul>
     </div>
   </details>
 </section>
@@ -584,7 +637,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
         <li>读符号表的入口只有两个，都只读镜像自己的 <code>LC_SYMTAB</code>：
           <ul>
             <li><code>MachOKitExtensions</code> 的 <code>SymbolSweep</code>。C/C++ 的 <code>SymbolIndexStore</code>、<code>CPlusPlusSymbolIndexStore</code> 与 MachOSwiftSection 的 <code>SwiftSymbolIndexStore</code> 都建在它上面。</li>
-            <li>swift-disassembler 的 <code>ImageLinkEdit</code>。函数表、最近符号、Swift 类型与 ObjC 类的符号查找，共 8 处循环直接遍历它的 <code>symbols</code>；另有 <code>ReceiverClassInference</code> 只看外部符号，不受影响。</li>
+            <li>swift-disassembler 的 <code>ImageLinkEdit</code>。函数表、最近符号、Swift 类型与 ObjC 类的符号查找，共 9 处循环直接遍历它的 <code>symbols</code>；另有 <code>ReceiverClassInference</code> 只看外部符号，不受影响。</li>
           </ul>
         </li>
         <li>另有一处直接读 <code>machO.symbols64</code>：MachOSwiftSection 的 <code>MachOThunkEnvironment.ownRuntimeSymbolNamesByAddress</code>。</li>
@@ -599,7 +652,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
       <ul>
         <li>MachOKit 已能打开 <code>.symbols</code>（<code>DyldCache.symbolCache</code>、<code>FullDyldCache.symbolCache</code>）、解析条目与符号（<code>entries(in:)</code>、<code>symbols(in:)</code>、<code>entry(for:in:)</code>）。</li>
         <li><code>entry(for:in:)</code> 每次从头线性查找。整个缓存有四千多个镜像，逐个查一遍是千万次比较，所以本提案另建一份按偏移排序的目录。</li>
-        <li>MachOKit 打开 <code>.symbols</code> 时不核对 UUID。</li>
+        <li>MachOKit 打开 <code>.symbols</code> 时不核对 UUID，读符号名时也不查名字下标是否越界。</li>
         <li><strong>MachOKit 有一个 bug</strong>：<code>is64BitEntryFormat(in:)</code> 对 64 位架构一律答「16 字节条目」，而 iOS 14 及更早的 arm64 缓存用的是 12 字节条目，按 16 字节读会把别的镜像的符号当成这个镜像的。</li>
       </ul>
     </div>
@@ -648,7 +701,33 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 
 <section id="results">
   <h2>实测结果</h2>
-  <p>实现后填写。</p>
+  <p><strong>函数名</strong>（<code>swift-disassembler functions</code>，iOS 26.0）</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>镜像</th><th>函数</th><th>无名，改动前</th><th>改动后</th></tr></thead>
+    <tbody>
+      <tr><td>QuartzCore</td><td class="numeric">11,587</td><td class="numeric">7,715</td><td class="numeric">0</td></tr>
+      <tr><td>CoreBluetooth</td><td class="numeric">4,216</td><td class="numeric">984</td><td class="numeric">0</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><strong>C 与 C++ 符号索引</strong>（release，一个镜像）</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>镜像</th><th>行数</th><th>索引内存</th><th>建索引</th></tr></thead>
+    <tbody>
+      <tr><td>iOS 26.0 UIKitCore，改动前</td><td class="numeric">3,922</td><td class="numeric">6.0 MB</td><td class="numeric">0.09 秒</td></tr>
+      <tr><td>iOS 26.0 UIKitCore，改动后</td><td class="numeric">252,657</td><td class="numeric">30.2 MB</td><td class="numeric">0.32 秒</td></tr>
+      <tr><td>macOS 27.2 AppKit，前后相同</td><td class="numeric">151,406</td><td class="numeric">17.6 MB</td><td class="numeric">0.18 秒</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul>
+    <li>iOS 26.0 SwiftUI 的完整接口由 14 秒变为 39 秒，行数由 64,834 变为 113,178；测时机器上有别的构建，只作量级参考。</li>
+    <li><code>swift-disassembler symbolicate</code> 一个地址：iOS 0.54 → 0.52 秒，macOS 0.44 → 0.43 秒。</li>
+    <li>RuntimeViewer App（Debug，官方配置）用合并后的三个库编译通过，新代码在服务插件里。</li>
+    <li>没做：RuntimeViewer 界面上的查看与打开速度，留给用户看；watchOS 只验了 <code>swift-section</code>。</li>
+  </ul>
 </section>
 
 <section id="follow-ups">
@@ -663,23 +742,30 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>8 条，最近一条：用户批准，开始实现</summary>
+    <summary>15 条，最近一条：实现完成，待用户看过后收尾</summary>
     <div class="details-body">
-      <div class="table-wrap">
-      <table>
-        <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
-        <tbody>
-          <tr><td class="numeric">2026-12-22</td><td>Created as Draft</td><td>评估 doronz88/apple-symbols 时，发现我们的工具读真机缓存从不用 <code>.symbols</code> 里的真名；用户决定先补上这一处</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>可选工序</td><td>用了带验收；没用独立方案对比与小实验</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>不直接采用 apple-symbols</td><td>它是 Python 库，做的事 MachOKit 已能做，缺的只是接入</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>提案放在 MachOKitExtensions</td><td>共用的查找与主要的符号索引都在这里，其余仓库只加索引行</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>真名表单独成表，不并进 <code>LC_SYMTAB</code></td><td>间接符号表按下标引用 <code>LC_SYMTAB</code>，并进去会错位</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>否掉在 MachOKit 的 <code>MachOFile.symbols</code> 里直接替换</td><td>会悄悄改变所有调用方的下标与条数，也让「镜像自己的符号表」不再是原样</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>iOS 14 及更早一起支持</td><td>只差 MachOKit 的条目格式修复，格式已在真实缓存上核对</td></tr>
-          <tr><td class="numeric">2026-12-22</td><td>用户批准，开始实现</td><td>状态改为 Accepted；用带验收，主会话自己实现，不逐步交给 subagent</td></tr>
-        </tbody>
-      </table>
-      </div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>日期</th><th>变更</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td class="numeric">2026-12-22</td><td>Created as Draft</td><td>评估 doronz88/apple-symbols 时，发现我们的工具读真机缓存从不用 <code>.symbols</code> 里的真名；用户决定先补上这一处</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>可选工序</td><td>用了带验收；没用独立方案对比与小实验</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>不直接采用 apple-symbols</td><td>它是 Python 库，做的事 MachOKit 已能做，缺的只是接入</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>提案放在 MachOKitExtensions</td><td>共用的查找与主要的符号索引都在这里，其余仓库只加索引行</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>真名表单独成表，不并进 <code>LC_SYMTAB</code></td><td>间接符号表按下标引用 <code>LC_SYMTAB</code>，并进去会错位</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>否掉在 MachOKit 的 <code>MachOFile.symbols</code> 里直接替换</td><td>会悄悄改变所有调用方的下标与条数，也让「镜像自己的符号表」不再是原样</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>iOS 14 及更早一起支持</td><td>只差 MachOKit 的条目格式修复，格式已在真实缓存上核对</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>用户批准，开始实现</td><td>状态改为 Accepted；用带验收，主会话自己实现，不逐步交给 subagent</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>真名表只用一个类型</td><td>原定公开集合与 SPI 原始表两个类型；实现发现一个集合加两个 SPI 方法就能同时服务建索引与直接读内存，32 位缓存也不用另写</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>打开 <code>.symbols</code> 前先核对它是否完整</td><td>被截断的文件会让 MachOKit 中止进程；只剩条目表的文件曾被当成「读得到真名」，RuntimeViewer 会把缺名字的结果存进有名字的目录</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>抬 ABI 基线的格式版本</td><td>实测旧版与新版的 WidgetKit 基线互比，同一个二进制报成破坏 ABI；拒收旧基线是本项目遇到同类变化的惯例</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>索引的缓存键不区分有没有 <code>.symbols</code></td><td>要同一进程读两份相同的缓存才会碰到，而改公开枚举会让已发布的下游编不过；记入已裁决清单 A5</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>同一地址上有名字的符号优先于被抹名的</td><td>iOS 26.0 的 GroupActivities 把一个导出函数先列成 <code>&lt;redacted&gt;</code>、又列了一次真名</td></tr>
+      <tr><td class="numeric">2026-12-22</td><td>不经 MachOKit 解析条目与名字</td><td>它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版</td></tr>
+      <tr><td class="numeric">2026-12-23</td><td>实现完成，待用户看过后收尾</td><td>不另写使用指南：用法一句话，已写进各仓 README、插件 skill 与 Wiki；没有新术语</td></tr>
+    </tbody>
+  </table>
+  </div>
     </div>
   </details>
 </section>
