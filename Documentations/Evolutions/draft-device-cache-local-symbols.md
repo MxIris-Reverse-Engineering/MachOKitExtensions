@@ -373,9 +373,9 @@ extension ImageLinkEdit {
      - macOS 27.2 的 `swift-section interface` 输出逐字节不变
      - 旧格式的 ABI 基线被拒收，不会误报
    - 验收：`swift-section interface` 对 iOS 26.0 与 macOS 27.2 的 SwiftUI、WidgetKit、Observation 改动前后各出一份 → macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0
-   - 证据：macOS 27.2 的 SwiftUI、WidgetKit、Observation 接口 `cmp` 无差异。iOS 26.0 的 SwiftUI 由 64,834 行变为 113,178 行：
-     3,671 个空壳声明有了内容，`static var x {` 还原成 `static let x`，懒加载属性与属性包装器写法变准，没有少任何类型。
-     `swift test --filter 'DeviceCacheLocalSymbolTests|ArchivedIOSCacheRuntimeHelperNameTests'` 退出码 0
+   - 证据：macOS 27.2 的三份接口 `cmp` 无差异。iOS 26.0：SwiftUI 64,834 → 113,178 行，3,671 个空壳声明有了内容，属性写法变准，没有少任何类型；
+     Observation 138 → 198 行，多出非公开成员；WidgetKit 6,962 → 6,965 行，两个同名私有类型分开了。
+     `swift test --skip IntegrationTests` 退出码 0（2,705 个测试）；抬格式版本后重跑 SwiftDiffing、SwiftSectionKit、SwiftSectionCommand 三组，退出码 0
 
 C1. **检查点：两个命令行工具对同一个地址说同一个名字** —— 依赖：步骤 4、5
    - 验收：在 iOS 26.0、15.4、14.0 与 watchOS 26.6 上，各挑一个 Swift 镜像的 20 个非导出函数，`swift-section` 打印的成员地址、`swift-disassembler symbolicate` 的名字都与独立解析的 `.symbols` 内容一致
@@ -393,7 +393,24 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 
 ## 实测结果
 
-实现后填写。
+**函数名**（`swift-disassembler functions`，iOS 26.0）
+
+| 镜像 | 函数 | 无名，改动前 | 改动后 |
+|---|---|---|---|
+| QuartzCore | 11,587 | 7,715 | 0 |
+| CoreBluetooth | 4,216 | 984 | 0 |
+
+**C 与 C++ 符号索引**（release，一个镜像）
+
+| 镜像 | 行数 | 索引内存 | 建索引 |
+|---|---|---|---|
+| iOS 26.0 UIKitCore，改动前 | 3,922 | 6.0 MB | 0.09 秒 |
+| iOS 26.0 UIKitCore，改动后 | 252,657 | 30.2 MB | 0.32 秒 |
+| macOS 27.2 AppKit，前后相同 | 151,406 | 17.6 MB | 0.18 秒 |
+
+- iOS 26.0 SwiftUI 的完整接口由 14 秒变为 39 秒，行数由 64,834 变为 113,178；测时机器上有别的构建，只作量级参考。
+- `swift-disassembler symbolicate` 一个地址：iOS 0.54 → 0.52 秒，macOS 0.44 → 0.43 秒。
+- 没做：RuntimeViewer 界面上的查看与打开速度，留给用户看；watchOS 只验了 `swift-section`。
 
 ## 后续项
 
