@@ -1,6 +1,6 @@
 # Draft - 读出真机 dyld shared cache 的本地符号名（跨仓：MachOKit、MachOKitExtensions、swift-disassembler、MachOSwiftSection、RuntimeViewer）
 
-- **状态**: Accepted
+- **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-12-22
 - **最后更新**: 2026-12-22
@@ -45,7 +45,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 
 - MachOKit 已能打开 `.symbols`（`DyldCache.symbolCache`、`FullDyldCache.symbolCache`）、解析条目与符号（`DyldCacheLocalSymbolsInfo` 的 `entries(in:)`、`symbols(in:)`、`entry(for:in:)`）。
 - `entry(for:in:)` 每次从头线性查找。整个缓存有四千多个镜像，逐个查一遍是千万次比较，所以本提案另建一份按偏移排序的目录。
-- MachOKit 打开 `.symbols` 时不核对 UUID。
+- MachOKit 打开 `.symbols` 时不核对 UUID，读符号名时也不查名字下标是否越界。
 - **MachOKit 有一个 bug**：`is64BitEntryFormat(in:)` 对 64 位架构一律答「16 字节条目」，而 iOS 14 及更早的 arm64 缓存用的是 12 字节条目，按 16 字节读会把别的镜像的符号当成这个镜像的。
 
 **格式，在真实缓存上核对过**（`/Volumes/DyldSharedCaches`）
@@ -78,7 +78,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 1. 主文件头写着 `symbolFileUUID` 且不为零时，读旁边的 `.symbols`；文件不在或 UUID 对不上，当作没有。
 2. 否则主文件自带本地符号时，读主文件里的那份。
 3. 都没有就是空表。普通文件、macOS 与模拟器缓存、进程内镜像走到这里，行为与现在相同。
-4. 每份缓存第一次被问到时，把全部条目读成一份按偏移排序的目录（四千多条，几十 KB），之后二分查找。目录只存数字，按缓存 UUID 在进程内保留。
+4. 每份缓存第一次被问到时，把全部条目读成一份按偏移排序的目录（四千多条，几十 KB），之后二分查找。目录只存数字，在进程内保留。
 5. 文件是不可信输入：偏移、条数与名字下标先查越界，坏的条目当作没有，不 trap。
 
 **抹掉的条目不再当名字。** 所有遍历符号表的地方改为：跳过名为 `<redacted>` 的条目，再接着遍历真名表。没有真名表时，被抹的地址只说明「这里有个没名字的东西」：
@@ -105,15 +105,15 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 |---|---|---|---|---|
 | **MachOKit** `Model/DyldCache/DyldCacheLocalSymbolsInfo.swift` · `is64BitEntryFormat(in:)` | 修改 | 按主文件头 `mappingOffset` 是否到达 `symbolFileUUID` 判断，不再看架构 | iOS 14 及更早的 64 位缓存用 12 字节条目 | 1 |
 | **MachOKit** `Tests/MachOKitTests/DyldCacheLocalSymbolsEntryFormatTests.swift` | 新增 | 新旧各架构缓存的条目首尾相接、总数对得上 | 钉住格式判断 | 1 |
-| **MachOKitExtensions** `Sources/Core/MachOKitExtensions/UnmappedLocalSymbols/UnmappedLocalSymbolDirectory.swift` · `UnmappedLocalSymbolDirectory` | 新增 | 一份缓存的条目目录：选文件、核对 UUID、排序、二分、越界检查，按缓存 UUID 保留 | 避免每个镜像线性查找 | 2 |
-| **MachOKitExtensions** `…/UnmappedLocalSymbols/UnmappedLocalSymbolTable.swift` · `UnmappedLocalSymbolTable` | 新增 | 一个镜像的真名表，给原始 `nlist_64` 与名字指针，并持有所在文件 | swift-disassembler 直接读内存，不能建 `String` | 2 |
-| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols` 与判断抹名的函数 | 公开入口，32 位缓存也能用 | 2 |
+| **MachOKitExtensions** `Sources/Core/MachOKitExtensions/UnmappedLocalSymbols/UnmappedLocalSymbolDirectory.swift` · `UnmappedLocalSymbolDirectory` | 新增 | 一份缓存的条目目录：解析、排序、二分、越界检查，按缓存 UUID 与路径保留 | 避免每个镜像线性查找 | 2 |
+| **MachOKitExtensions** `…/UnmappedLocalSymbols/UnmappedLocalSymbols.swift` · `UnmappedLocalSymbols` | 新增 | 一个镜像的真名表：公开的集合，加上给同族库的原始条目与名字指针（SPI）；持有所在文件；判断抹名的函数 | 32 位与 64 位缓存、建索引与直接读内存共用一个类型 | 2 |
+| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件、核对 UUID | 公开入口 | 2 |
+| **MachOKitExtensions** `Sources/TestSupport/MachOFixtureSupport/LinkedDyldSharedCache.swift` | 新增 | 用符号链接拼出「缺 `.symbols`」「配错 `.symbols`」的缓存 | 测试夹具，两个测试 target 共用 | 2 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolIndexStore.swift` · `CAndCPlusPlusSymbolTableRouting` | 修改 | 无名地址进 `.boundaries` | `closestSymbols` 不再答错 | 3 |
 | **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
 | **MachOKitExtensions** `Documentations/Internal/SymbolIndex.md` | 修改 | 采集规则加上抹名条目与真名表 | 实现说明随代码走 | 3 |
-| **MachOKitExtensions** `Package.swift` | 修改 | MachOKit 下限抬到带修复的版本 | 依赖步骤 1 | 2 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Images/CodeImage.swift` · `CodeImage`、`ImageLinkEdit` | 修改 | `CodeImage` 从文件建时取好真名表；`ImageLinkEdit` 新增 `forEachNamedSymbol` 与按次序取名 | 8 处循环共用一种遍历 | 4 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Scanning/ImageFunctionTable.swift` | 修改 | 起点与名字取自两张表，抹名条目仍算起点 | 函数清单与反汇编有真名 | 4 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Symbolication/NearestSymbolIndex.swift`、`Images/CodeImageSet.swift` | 修改 | 改用 `forEachNamedSymbol` | `symbolicate` 与运行时辅助函数的识别 | 4 |
@@ -140,9 +140,9 @@ MachOKit
 ~   DyldCacheLocalSymbolsInfo.is64BitEntryFormat(in:)
 
 MachOKitExtensions
-+ UnmappedLocalSymbolDirectory      one per cache: UUID check, sorted entries
-+   UnmappedLocalSymbolTable        one per image: nlist_64 + name pointers
-+   MachOFile.unmappedLocalSymbols  one per image: MachOFile.Symbol collection
++ MachOFile.unmappedLocalSymbols    picks the file, checks its UUID
++   UnmappedLocalSymbolDirectory    one per cache: sorted entries
++   UnmappedLocalSymbols            one per image: names, raw entries
 ~ SymbolSweep
     LC_SYMTAB   (skips <redacted>, files its offset as unnamed)
 +   unmappedLocalSymbols
@@ -151,7 +151,7 @@ MachOKitExtensions
       '-> SwiftSymbolIndexStore       in MachOSwiftSection
 
 swift-disassembler
-~ CodeImage                         holds UnmappedLocalSymbolTable?
+~ CodeImage                         holds UnmappedLocalSymbols
 ~   ImageLinkEdit
       symbols                       LC_SYMTAB, indices unchanged
 +     forEachNamedSymbol(_:)        LC_SYMTAB minus <redacted>, then the table
@@ -172,7 +172,7 @@ before
 
 after
   image offset = QuartzCore's __TEXT address - cache base
-    -> UnmappedLocalSymbolDirectory.range(forImageAt:)   binary search
+    -> UnmappedLocalSymbolDirectory.symbolRange(of:)     binary search
     -> nlist_64[start ..< start + count] in <cache>.symbols
     -> { value: 0x183a45d18, name: "__ZN2CA6Render7Updater17prepare_sublayer0..." }
 ```
@@ -201,57 +201,49 @@ extension MachOFile {
     /// maps, for this image: the local symbols its own symbol table lists as
     /// `<redacted>`, under their real names.
     ///
-    /// They come from the `.symbols` file beside the cache, or, before iOS 15,
+    /// They come from the `.symbols` file beside the cache or, before iOS 15,
     /// from the end of the cache file itself. Empty for a file not read from a
     /// cache, for a cache that keeps its local symbols in each image (macOS,
     /// the simulators), and when the `.symbols` file is missing or belongs to
     /// another cache.
-    public var unmappedLocalSymbols: AnyRandomAccessCollection<MachOFile.Symbol> { get }
-}
-```
-
-`unmapped` 沿用 dyld 与 MachOKit 对这份符号的叫法。返回类型与 MachOKit 的 `MachOFile.symbols` 相同，两张表可以用同一个循环体处理。
-
-### MachOKitExtensions：给同族库的原始表
-
-```swift
-/// One image's unmapped local symbols, read where the cache file is mapped.
-/// 64-bit caches only.
-@_spi(Internals)
-public struct UnmappedLocalSymbolTable: @unchecked Sendable {
-    public let symbols: UnsafeBufferPointer<nlist_64>
-
-    /// `nil` when the symbol's name index lies past the string table.
-    public func name(ofSymbolAt index: Int) -> UnsafePointer<CChar>?
-
-    /// `nil` when `machOFile` has none; see `MachOFile.unmappedLocalSymbols`.
-    public init?(of machOFile: MachOFile)
-
-    /// Keeps the file the pointers lead into mapped.
-    private let symbolCache: DyldCache
+    public var unmappedLocalSymbols: UnmappedLocalSymbols { get }
 }
 
-/// Whether a symbol table spells this name for a symbol whose real one the
-/// shared cache builder took out.
-@_spi(Internals)
-public func isRedactedSymbolName(_ name: UnsafePointer<CChar>) -> Bool
+public struct UnmappedLocalSymbols: RandomAccessCollection, @unchecked Sendable {
+    public struct Element: Hashable, Sendable {
+        public let name: String
+        public let address: UInt64      // unslid
+        public let sectionNumber: Int   // from 1
+    }
+
+    /// The symbol table entry at `position`, a 32-bit cache's widened.
+    @_spi(Internals) public func entry(at position: Int) -> nlist_64
+
+    /// The name where the file holds it; `nil` when its index lies outside.
+    @_spi(Internals) public func name(ofSymbolAt position: Int) -> UnsafePointer<CChar>?
+}
+
+@_spi(Internals) public func isRedactedSymbolName(_ name: UnsafePointer<CChar>) -> Bool
 ```
 
-目录是内部类型：
+- `unmapped` 沿用 dyld 与 MachOKit 对这份符号的叫法。
+- 不返回 MachOKit 的 `MachOFile.Symbol`：它读名字不查越界，构造器也不公开。
+- 值里持有所在的缓存文件，指针在值活着时有效。
+
+### MachOKitExtensions：目录
 
 ```swift
 struct UnmappedLocalSymbolDirectory: Sendable {
-    private struct Entry { let imageOffset: UInt64; let startIndex: Int; let count: Int }
-    private let entries: [Entry]            // ascending by imageOffset
-
-    init?(cache: FullDyldCache)
-    func symbolRange(of machOFile: MachOFile) -> Range<Int>?
+    init?(cacheFile: DyldCache, mainHeader: DyldCacheHeader)
+    func symbolRange(of machOFile: MachOFile, sharedRegionStart: UInt64) -> Range<Int>?
+    static func directory(ofCache: DyldCache, cacheFile: @autoclosure () -> DyldCache?) -> UnmappedLocalSymbolDirectory?
 }
 ```
 
+- 直接解析文件字节，每一步先查越界，不经 MachOKit 遇到坏数据会 trap 的读取。条目格式的判断与步骤 1 是同一条规则，所以本库不必等 MachOKit 发版。
 - 键：16 字节条目用 `__TEXT` 地址减 `sharedRegionStart`，12 字节条目用镜像头在缓存文件里的偏移。
-- 保留在一个进程级的 `Mutex<[UUID: UnmappedLocalSymbolDirectory?]>` 里，键是主文件头的 UUID。没有真名表的缓存也记下 `nil`，不反复查文件系统。
-- `.symbols` 每份缓存只打开一次：走 `FullDyldCache.symbolCache` 已有的记忆，不为每个镜像另开。
+- 按「主文件头的 UUID 加主文件路径」在进程内保留。带路径，是因为同一份缓存的两个副本可能一个有 `.symbols`、一个没有。没有真名表的缓存也记下 `nil`，不反复查文件系统。
+- `.symbols` 每份缓存只打开一次：有 `FullDyldCache` 就用它记住的 `symbolCache`，否则用主缓存对象的。
 
 ### MachOKitExtensions：采集
 
@@ -298,7 +290,7 @@ extension ImageLinkEdit {
 
 ### 下游影响
 
-- 发布顺序：MachOKit → MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。
+- 发布顺序：MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。MachOKit 的修复是独立的补丁版本，不挡别的库。
 - **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 与 ABI 快照可能多出成员的符号信息。用旧版本生成的 iOS ABI 基线与新版本比较时，差异里会混进「新认出来的」内容，基线要重新生成。
 - **内存与耗时**：真机缓存镜像的索引行数约翻倍（UIKitCore 多 14 万行以上），文件的名字要复制进索引。数字在实现时量，写进实测结果。
 
@@ -308,7 +300,7 @@ extension ImageLinkEdit {
 
 ## 落地步骤
 
-1. **MachOKit 按文件头判断条目格式** —— 改动地图里 MachOKit 的两行
+1. **MachOKit 按文件头判断条目格式**（已完成）—— 改动地图里 MachOKit 的两行
    - 依赖：无
    - 行为：
      - iOS 13、14 的 arm64e 缓存按 12 字节条目解析
@@ -316,9 +308,10 @@ extension ImageLinkEdit {
      - 每份缓存的条目首尾相接，条数之和等于符号总数
      - `entry(for:in:)` 对 iOS 14.0 的 UIKitCore 答出的区间，其地址都落在 UIKitCore 的段里
    - 验收：先跑新测试看它在 iOS 14.0 上失败，修完 `swift test --filter DyldCacheLocalSymbolsEntryFormatTests` 退出码 0；没有挂载缓存卷的机器上测试跳过并说明原因
-   - 证据：（实现时填）
-2. **MachOKitExtensions 新增目录、真名表与公开入口** —— `UnmappedLocalSymbols/` 三个文件与 `Package.swift`
-   - 依赖：步骤 1
+   - 证据：修前 5 个测试 10 处失败（iOS 13.0、14.0 与合成的 12 字节缓存），修后同一命令退出码 0、5 个全过。
+     其余测试 86 个里 3 个失败，都是 `ArchiveFileTests` 找不到本机 Xcode 没有的 `libclang_rt.osx.a`，与改动无关
+2. **MachOKitExtensions 新增目录、真名表与公开入口**（已完成）—— `UnmappedLocalSymbols/` 三个文件与测试夹具
+   - 依赖：无
    - 行为：
      - iOS 26.0 QuartzCore 的 `unmappedLocalSymbols` 有 17,498 条，含 `0x183a45d18` 处的 `prepare_sublayer0`
      - 每个 `<redacted>` 地址都能在真名表里找到名字
@@ -328,7 +321,7 @@ extension ImageLinkEdit {
      - 条目的起点、条数或名字下标越界时跳过，不 trap
      - 遍历整个缓存的镜像，`.symbols` 只打开一次
    - 验收：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存
-   - 证据：（实现时填）
+   - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，9 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
 3. **`SymbolSweep` 用上真名** —— `SymbolSweep`、`SymbolTableRouting`、`SymbolIndexStore` 与实现说明
    - 依赖：步骤 2
    - 行为：
@@ -393,3 +386,5 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 | 2026-12-22 | 否掉在 MachOKit 的 `MachOFile.symbols` 里直接替换 | 会悄悄改变所有调用方的下标与条数，也让「镜像自己的符号表」不再是原样 |
 | 2026-12-22 | iOS 14 及更早一起支持 | 只差 MachOKit 的条目格式修复，格式已在真实缓存上核对 |
 | 2026-12-22 | 用户批准，开始实现 | 状态改为 Accepted；用带验收，主会话自己实现，不逐步交给 subagent |
+| 2026-12-22 | 真名表只用一个类型 | 原定公开集合与 SPI 原始表两个类型；实现发现一个集合加两个 SPI 方法就能同时服务建索引与直接读内存，32 位缓存也不用另写 |
+| 2026-12-22 | 不经 MachOKit 解析条目与名字 | 它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版 |
