@@ -36,7 +36,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 
 - 读符号表的入口只有两个，都只读镜像自己的 `LC_SYMTAB`：
   - `MachOKitExtensions` 的 `SymbolSweep`（`Sources/Symbols/MachOSymbols/SymbolSweep.swift`）。C/C++ 的 `SymbolIndexStore`、`CPlusPlusSymbolIndexStore` 与 MachOSwiftSection 的 `SwiftSymbolIndexStore` 都建在它上面。
-  - swift-disassembler 的 `ImageLinkEdit`（`Sources/CrossReferenceCore/Images/CodeImage.swift`）。函数表、最近符号、Swift 类型与 ObjC 类的符号查找，共 8 处循环直接遍历它的 `symbols`；另有 `ReceiverClassInference` 只看外部符号，不受影响。
+  - swift-disassembler 的 `ImageLinkEdit`（`Sources/CrossReferenceCore/Images/CodeImage.swift`）。函数表、最近符号、Swift 类型与 ObjC 类的符号查找，共 9 处循环直接遍历它的 `symbols`；另有 `ReceiverClassInference` 只看外部符号，不受影响。
 - 另有一处直接读 `machO.symbols64`：MachOSwiftSection 的 `MachOThunkEnvironment.ownRuntimeSymbolNamesByAddress`（`Sources/Analysis/SwiftThunkAnalysis/Resolution/MachOThunkEnvironment.swift:223`）。
 - `<redacted>` 只有函数表识别（`ImageFunctionTable.swift:196`，当作无名）。`SymbolSweep` 把它当成一个叫 `<redacted>` 的 C 符号收进索引，`closestSymbols` 因此可能答出 `<redacted>`。
 - 各仓库里出现的 `_ = try? cache.symbolCache` 只是为了在共享之前把这个惰性属性填好，没有人读它的内容。
@@ -114,16 +114,18 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolIndexStore.swift` · `CAndCPlusPlusSymbolTableRouting` | 修改 | 无名地址进 `.boundaries` | `closestSymbols` 不再答错 | 3 |
 | **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift`、`Tests/CPlusPlusSymbolsTests/DeviceCacheScopeTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
 | **MachOKitExtensions** `Documentations/Internal/SymbolIndex.md` | 修改 | 采集规则加上抹名条目与真名表 | 实现说明随代码走 | 3 |
-| **swift-disassembler** `Sources/CrossReferenceCore/Images/CodeImage.swift` · `CodeImage`、`ImageLinkEdit` | 修改 | `CodeImage` 从文件建时取好真名表；`ImageLinkEdit` 新增 `forEachNamedSymbol` 与按次序取名 | 8 处循环共用一种遍历 | 4 |
+| **swift-disassembler** `Sources/CrossReferenceCore/Images/CodeImage.swift` · `CodeImage`、`ImageLinkEdit` | 修改 | `CodeImage` 从文件建时取好真名表；`ImageLinkEdit` 新增 `forEachDefinedSymbol` 与按次序取名 | 9 处循环共用一种遍历 | 4 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Scanning/ImageFunctionTable.swift` | 修改 | 起点与名字取自两张表，抹名条目仍算起点 | 函数清单与反汇编有真名 | 4 |
-| **swift-disassembler** `Sources/CrossReferenceCore/Symbolication/NearestSymbolIndex.swift`、`Images/CodeImageSet.swift` | 修改 | 改用 `forEachNamedSymbol` | `symbolicate` 与运行时辅助函数的识别 | 4 |
-| **swift-disassembler** `Sources/CrossReferenceObjC/ObjCCodeReferenceRecognizer+Prefiltering.swift`、`ObjCInstanceVariableNames.swift`，`Sources/CrossReferenceSwift/SwiftMetadataNames.swift`、`SwiftTypeIndex.swift`，`Sources/CrossReferenceAnalysis/CrossReferenceAnalyzer+SwiftTypes.swift` | 修改 | 改用 `forEachNamedSymbol` | 按符号名查类型、类与 ivar | 4 |
-| **swift-disassembler** `Tests/SwiftDisassemblerKitTests/DeviceCacheLocalSymbolTests.swift`、`Tests/CrossReferenceCoreTests/NamedSymbolIterationTests.swift` | 新增 | 见落地步骤的行为 | — | 4 |
+| **swift-disassembler** `Sources/CrossReferenceCore/Symbolication/NearestSymbolIndex.swift`、`Images/CodeImageSet.swift`、`Images/CodeImageSet+SymbolLookup.swift` | 修改 | 改用 `forEachDefinedSymbol`；最近的符号没有名字时答 `nil` | `symbolicate`、运行时辅助函数的识别、按符号名找地址 | 4 |
+| **swift-disassembler** `Sources/CrossReferenceObjC/ObjCCodeReferenceRecognizer+Prefiltering.swift`、`ObjCInstanceVariableNames.swift`，`Sources/CrossReferenceSwift/SwiftMetadataNames.swift`、`SwiftTypeIndex.swift`，`Sources/CrossReferenceAnalysis/CrossReferenceAnalyzer+SwiftTypes.swift` | 修改 | 改用 `forEachDefinedSymbol` | 按符号名查类型、类与 ivar | 4 |
+| **swift-disassembler** `Tests/SwiftDisassemblerKitTests/DeviceCacheLocalSymbolTests.swift`、`Tests/CrossReferenceCoreTests/DefinedSymbolIterationTests.swift` | 新增 | 见落地步骤的行为 | — | 4 |
 | **swift-disassembler** `README.md`、`Documentations/Internal/Modules/CrossReferenceCore.md`、`AgentPlugins/` 的 skill | 修改 | 说明真机缓存要把 `.symbols` 放在旁边 | 少了这个文件就没有真名，用户要知道 | 4 |
 | **MachOSwiftSection** `Sources/Analysis/SwiftThunkAnalysis/Resolution/MachOThunkEnvironment.swift` · `ownRuntimeSymbolNamesByAddress` | 修改 | 接着遍历 `unmappedLocalSymbols` | 唯一绕过 `SymbolSweep` 的读取 | 5 |
+| **MachOSwiftSection** `Tests/SwiftSymbolsTests/DeviceCacheLocalSymbolTests.swift`（新增）、`ArchivedIOSCacheThunkTests.swift`，`README.md` 与插件 skill | 新增 / 修改 | 非公开成员进索引、镜像自己的运行时辅助函数有名字；说明 `.symbols` 要放在旁边 | 见落地步骤的行为 | 5 |
 | **MachOSwiftSection** `Package.swift`、受影响的测试期望 | 修改 | 抬 MachOKitExtensions 下限；iOS 缓存的期望输出按新结果更新，逐条确认是多了真名 | 输出会变 | 5 |
 | **RuntimeViewer** `RuntimeViewerCore/Package.swift` 与三份工作区锁文件 | 修改 | 抬下限与 pin | — | 6 |
-| **RuntimeViewer** `RuntimeViewerCore/…/DerivedDataStorage/RuntimeDerivedDataSystemIdentity.swift` · `fileCache` | 修改 | 目录名区分读没读到真名表 | 见提议方案 | 6 |
+| **RuntimeViewer** `RuntimeViewerCore/…/DerivedDataStorage/RuntimeDerivedDataSystemIdentity.swift` · `fileCache`，`…/File/RuntimeDyldSharedCacheSummary.swift` | 修改 | 目录名在读到真名时加 `-Symbols`；摘要记下读没读到 | 见提议方案 | 6 |
+| **RuntimeViewer** `RuntimeViewerCore/Tests/…/DeviceCacheFileModeTests.swift`、`FileDerivedDataIdentityTests.swift` | 新增 / 修改 | 见落地步骤的行为 | — | 6 |
 | **RuntimeViewer** `Documentations/Wiki/Opening-Files.md`、`Documentations/Guides/FileMode.md`、`Documentations/DerivedData.md` | 修改 | 说明 `.symbols` 的作用与目录名 | 用户手册与实现说明同批更新 | 6 |
 
 各仓库的提案索引各加一行，指向本提案（cross-repository）。
@@ -154,7 +156,7 @@ swift-disassembler
 ~ CodeImage                         holds UnmappedLocalSymbols
 ~   ImageLinkEdit
       symbols                       LC_SYMTAB, indices unchanged
-+     forEachNamedSymbol(_:)        LC_SYMTAB minus <redacted>, then the table
++     forEachDefinedSymbol(_:)      LC_SYMTAB minus <redacted>, then the table
         |-> ImageFunctionTable      functions, disassemble, refs
         |-> NearestSymbolIndex      symbolicate, data names
         '-> Swift type / ObjC class / ivar symbol lookups
@@ -274,19 +276,21 @@ extension SymbolTableRouting {
 
 ```swift
 extension ImageLinkEdit {
-    /// Calls `body` for every symbol defined in a section that has a name:
-    /// `LC_SYMTAB`'s, less the redacted ones, then the image's unmapped local
-    /// symbols. `order` counts through both and is what
-    /// `name(ofSymbolAtOrder:)` takes.
-    @_spi(Internals) public func forEachNamedSymbol(
-        _ body: (_ entry: nlist_64, _ name: UnsafePointer<CChar>, _ order: UInt32) -> Void
+    /// Calls `body` for each symbol the image defines in a section: those of
+    /// `symbols`, then the local ones its dyld shared cache keeps apart.
+    /// `name` is `nil` for a symbol listed as `<redacted>` when the cache's
+    /// names cannot be read. `order` counts through both tables.
+    @_spi(Internals) public func forEachDefinedSymbol(
+        _ body: (_ entry: nlist_64, _ name: UnsafePointer<CChar>?, _ order: UInt32) -> Void
     )
 
     @_spi(Internals) public func name(ofSymbolAtOrder order: UInt32) -> UnsafePointer<CChar>?
 }
 ```
 
-`order` 小于 `symbols.count` 时指 `LC_SYMTAB`，其余减去它之后指真名表。`NearestSymbolIndex` 现在就用 `UInt32` 的次序存引用，改动只在取名的闭包里。`ImageFunctionTable` 另外还要遍历抹名条目来取起点，所以它自己循环 `symbols`，名字部分用真名表补。
+- 有真名表时跳过 `<redacted>`，每个符号只给一次；没有时照给、名字为 `nil`，函数表靠它得到函数起点。
+- `order` 小于 `symbols.count` 时指 `LC_SYMTAB`，其余减去它之后指真名表。
+- 真名表由 `CodeImage` 持有：函数表存的是指进 `.symbols` 映射的名字指针，镜像活着映射就在。
 
 ## 影响
 
@@ -297,8 +301,8 @@ extension ImageLinkEdit {
 ### 下游影响
 
 - 发布顺序：MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。MachOKit 的修复是独立的补丁版本，不挡别的库。
-- **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 与 ABI 快照可能多出成员的符号信息。用旧版本生成的 iOS ABI 基线与新版本比较时，差异里会混进「新认出来的」内容，基线要重新生成。
-- **内存与耗时**：真机缓存镜像的索引行数约翻倍（UIKitCore 多 14 万行以上），文件的名字要复制进索引。数字在实现时量，写进实测结果。
+- **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 多出非公开成员与各种访问器，iOS 26.0 的 SwiftUI 接口由 64,834 行变为 113,178 行。用旧版本生成的 iOS ABI 基线仍可比较：快照记着「这一侧没有本地符号」，看不到的成员不会被当成新增；想比较非公开成员就重新生成。
+- **内存与耗时**：真机缓存镜像的索引与 macOS 的一样大了，数字见实测结果。
 
 ### 文档与示例
 
@@ -344,24 +348,29 @@ extension ImageLinkEdit {
    - 依赖：步骤 2
    - 行为：
      - `functions` 在 iOS 26.0 的 QuartzCore 与 CoreBluetooth 上不再有「`.symbols` 里有名字却显示无名」的函数
-     - `symbolicate 0x183a45d18` 答出 `CA::Render::Updater::prepare_sublayer0`
+     - `symbolicate 0x183a45d18` 答出 `prepare_sublayer0` 的真名（C++ 名照旧印修饰过的写法）
      - `disassemble --name` 能按非导出函数的名字找到它
+     - 没有 `.symbols` 的同一份缓存，`functions` 的输出逐字节不变
      - 经间接符号表解析的桩，名字与改动前相同
      - macOS 27.2 缓存上 `functions` 与 `symbolicate` 的输出逐字节不变
-   - 验收：改动前后各存一份 `functions --json`（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 `cmp` 无差异；测试 `DeviceCacheLocalSymbolTests|NamedSymbolIterationTests` 退出码 0
+   - 验收：改动前后各存一份 `functions --json`（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 `cmp` 无差异；测试 `DeviceCacheLocalSymbolTests|DefinedSymbolIterationTests` 退出码 0
    - 证据：（实现时填）
-5. **MachOSwiftSection 接上** —— `MachOThunkEnvironment`、`Package.swift` 与受影响的期望
+5. **MachOSwiftSection 接上**（已完成）—— `MachOThunkEnvironment`、`Package.swift` 与受影响的期望
    - 依赖：步骤 3
    - 行为：
-     - iOS 26.0 SwiftUI 的非公开成员能对上符号
+     - iOS 26.0 的 `ObservationRegistrar.State.cancel(_:)`（私有成员）进 Swift 索引，且知道它没有导出
+     - 镜像的 `hasLocalSwiftSymbols` 为真
      - `ownRuntimeSymbolNamesByAddress` 在 iOS 缓存上找得到本地的运行时辅助函数
      - macOS 27.2 的 `swift-section interface` 输出逐字节不变
-   - 验收：`swift-section interface` 对 iOS 26.0 与 macOS 27.2 的 SwiftUI 改动前后各出一份 → macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0
-   - 证据：（实现时填）
+   - 验收：`swift-section interface` 对 iOS 26.0 与 macOS 27.2 的 SwiftUI、WidgetKit、Observation 改动前后各出一份 → macOS 无差异，iOS 的差异逐类说明；全套测试退出码 0
+   - 证据：macOS 27.2 的 SwiftUI、WidgetKit、Observation 接口 `cmp` 无差异。iOS 26.0 的 SwiftUI 由 64,834 行变为 113,178 行：
+     3,671 个空壳声明有了内容，`static var x {` 还原成 `static let x`，懒加载属性与属性包装器写法变准，没有少任何类型。
+     `swift test --filter 'DeviceCacheLocalSymbolTests|ArchivedIOSCacheRuntimeHelperNameTests'` 退出码 0
 
 C1. **检查点：两个命令行工具对同一个地址说同一个名字** —— 依赖：步骤 4、5
-   - 验收：在 iOS 26.0、15.4、14.0 与 watchOS 26.6 上，各挑一个 Swift 镜像的 20 个非导出函数，`swift-disassembler symbolicate` 与 `swift-section` 打印的成员地址所对应的名字一致
-   - 证据：（实现时填）
+   - 验收：在 iOS 26.0、15.4、14.0 与 watchOS 26.6 上，各挑一个 Swift 镜像的 20 个非导出函数，`swift-section` 打印的成员地址、`swift-disassembler symbolicate` 的名字都与独立解析的 `.symbols` 内容一致
+   - 证据：iOS 三份取 SwiftUI，两个工具各 20/20 一致。watchOS 26.6 的 SwiftUI 被 Apple 剥空（条目在、条数为 0），改取 WorkoutUI，
+     `swift-section` 20/20；swift-disassembler 只读 arm64，不支持 arm64_32，未比
 
 6. **RuntimeViewer 接上** —— 改动地图里 RuntimeViewer 的各行
    - 依赖：步骤 3、5
