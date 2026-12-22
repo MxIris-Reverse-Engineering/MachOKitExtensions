@@ -101,6 +101,18 @@ extension DyldCache {
     }
 }
 
+extension FullDyldCache {
+    /// Whether the names of the local symbols this cache keeps out of its
+    /// images can be read — `DyldCache.hasUnmappedLocalSymbols`.
+    ///
+    /// The first answer opens the `.symbols` file, which the cache then keeps:
+    /// ask before sharing the cache between threads, instead of reading
+    /// `symbolCache`, which stops the process on a file cut short.
+    public var hasUnmappedLocalSymbols: Bool {
+        mainCache.hasUnmappedLocalSymbols
+    }
+}
+
 extension DyldCacheHeader {
     /// The UUID of the symbols file this main header names; `nil` for a cache
     /// older than those files, or one that has none (macOS, the simulators).

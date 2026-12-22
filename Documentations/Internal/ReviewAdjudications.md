@@ -37,3 +37,10 @@
 - **发现**：`Sources/Symbols/MachOSymbols/SymbolSweep.swift` 的 `TableAccumulator.freeze` 不是 consuming 的，`accumulators.mapValues` 在初始化器结束前留着所有累积字典；冻结期间字典和新的 `SymbolRowOffsetTable` 三个数组同时存在，扫描收尾的瞬时峰值比改前多出平铺表的大小（按提案估算，符号最多的 SwiftUI 约 3 MB）。
 - **为什么不修**：提案要压的是索引的常驻量，平铺表冻结完字典就释放；多出的只在扫描收尾的一瞬间，且同一时刻 builder 的名字去重字典本来就更大。改成边冻结边交出字典要改累积器的所有权写法，收益是几 MB 的瞬时峰值。
 - **复审条件**：扫描收尾的峰值成为内存瓶颈，或实测多出的远大于 3 MB。
+
+## A5 — 索引的缓存键分不出同一份 cache 有没有 `.symbols`（2026-12-22 提案 `device-cache-local-symbols` 的自审，正确性类）
+
+- **裁决**：不修（2026-12-22）。
+- **发现**：`Sources/Core/MachOKitExtensions/MachORepresentableWithCache.swift` 的 `makeIdentifier()` 给 cache 镜像的键是镜像路径、镜像 UUID 与 cache UUID。同一进程先给缺 `.symbols` 的副本建索引、再查带 `.symbols` 的副本（或反过来），`SymbolIndexStore.shared` 等会把先建的那份交给后者，静默少名字或多名字。真名目录自己的键带路径，不受影响。
+- **为什么不修**：要同一进程读两份 UUID 相同、只差这个文件的 cache 才会碰到；RuntimeViewer 每个文件一个进程，`swift-section diff` 比两份相同的 cache 没有意义。而 `MachOTargetIdentifier.dyldCacheImage` 是公开枚举的 case，加关联值或加新 case 会让已发布的 MachOSwiftSection 0.29.0 编不过或把这类镜像当成不在 cache 里。
+- **复审条件**：本库发下一个大版本时；或出现一个进程里要同时读两种副本的宿主。
