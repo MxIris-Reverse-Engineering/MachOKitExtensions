@@ -49,9 +49,14 @@ struct UnmappedLocalSymbolDirectory: Sendable {
         let entrySize = identifiesImagesByFileOffset
             ? MemoryLayout<DyldCacheLocalSymbolsEntry.Layout>.size
             : MemoryLayout<DyldCacheLocalSymbolsEntry64.Layout>.size
-        guard let entryBytes = fileBytes.slice(atOffset: start + Int(information.entriesOffset), size: Int(information.entriesCount) * entrySize) else { return nil }
-
         let symbolCount = Int(information.nlistCount)
+        let symbolSize = cacheFile.cpu.is64Bit ? MemoryLayout<nlist_64>.size : MemoryLayout<nlist>.size
+        // The names lie at the end of a symbols file and the entries at its
+        // start: a file cut short has the one without the other.
+        guard let entryBytes = fileBytes.slice(atOffset: start + Int(information.entriesOffset), size: Int(information.entriesCount) * entrySize),
+              fileBytes.slice(atOffset: start + Int(information.nlistOffset), size: symbolCount * symbolSize) != nil,
+              fileBytes.slice(atOffset: start + Int(information.stringsOffset), size: Int(information.stringsSize)) != nil
+        else { return nil }
         var entries: [Entry] = []
         entries.reserveCapacity(Int(information.entriesCount))
         for entryOffset in stride(from: 0, to: entryBytes.count, by: entrySize) {
@@ -66,6 +71,7 @@ struct UnmappedLocalSymbolDirectory: Sendable {
             guard entry.startIndex + entry.count <= symbolCount else { continue }
             entries.append(entry)
         }
+        guard !entries.isEmpty else { return nil }
         self.symbolsOffset = start + Int(information.nlistOffset)
         self.stringsOffset = start + Int(information.stringsOffset)
         self.stringsSize = Int(information.stringsSize)
@@ -109,12 +115,13 @@ extension UnmappedLocalSymbolDirectory {
     /// per process — an absent one too, so that asking for every image of a
     /// cache without a symbols file does not look for it again.
     ///
-    /// `cacheFile` is asked for the file to read it from.
-    static func directory(ofCache mainCache: DyldCache, cacheFile: @autoclosure () -> DyldCache?) -> UnmappedLocalSymbolDirectory? {
+    /// `cacheFile` gives the file to read it from, or `nil` when there is none
+    /// to trust.
+    static func directory(ofCache mainCache: DyldCache, cacheFile: (_ mainCache: DyldCache) -> DyldCache?) -> UnmappedLocalSymbolDirectory? {
         let key = Key(cacheIdentifier: mainCache.header.uuid, cachePath: mainCache.url.path)
         if let known = directoriesByCache.withLock({ $0[key] }) { return known }
         // Read outside the lock: two threads may both do it, with one result.
-        let directory = cacheFile().flatMap { UnmappedLocalSymbolDirectory(cacheFile: $0, mainHeader: mainCache.header) }
+        let directory = cacheFile(mainCache).flatMap { UnmappedLocalSymbolDirectory(cacheFile: $0, mainHeader: mainCache.header) }
         directoriesByCache.withLock { $0[key] = .some(directory) }
         return directory
     }

@@ -104,11 +104,12 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | 文件 / 类型 | 动作 | 改什么 | 为什么 | 步骤 |
 |---|---|---|---|---|
 | **MachOKit** `Model/DyldCache/DyldCacheLocalSymbolsInfo.swift` · `is64BitEntryFormat(in:)` | 修改 | 按主文件头 `mappingOffset` 是否到达 `symbolFileUUID` 判断，不再看架构 | iOS 14 及更早的 64 位缓存用 12 字节条目 | 1 |
+| **MachOKit** `DyldCache.swift` · `init(url:)` | 修改 | 文件短得放不下文件头时抛错，不再中止进程 | 下载或复制中断会在缓存旁留下这样的 `.symbols` | 1 |
 | **MachOKit** `Tests/MachOKitTests/DyldCacheLocalSymbolsEntryFormatTests.swift` | 新增 | 新旧各架构缓存的条目首尾相接、总数对得上 | 钉住格式判断 | 1 |
 | **MachOKitExtensions** `Sources/Core/MachOKitExtensions/UnmappedLocalSymbols/UnmappedLocalSymbolDirectory.swift` · `UnmappedLocalSymbolDirectory` | 新增 | 一份缓存的条目目录：解析、排序、二分、越界检查，按缓存 UUID 与路径保留 | 避免每个镜像线性查找 | 2 |
 | **MachOKitExtensions** `…/UnmappedLocalSymbols/UnmappedLocalSymbols.swift` · `UnmappedLocalSymbols` | 新增 | 一个镜像的真名表：公开的集合，加上给同族库的原始条目与名字指针（SPI）；持有所在文件；判断抹名的函数 | 32 位与 64 位缓存、建索引与直接读内存共用一个类型 | 2 |
-| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件、核对 UUID；`DyldCache.hasUnmappedLocalSymbols`：这份缓存的真名读不读得到 | 公开入口；后者给宿主区分同一份缓存的两种副本 | 2 |
-| **MachOKitExtensions** `Sources/TestSupport/MachOFixtureSupport/LinkedDyldSharedCache.swift` | 新增 | 用符号链接拼出「缺 `.symbols`」「配错 `.symbols`」的缓存 | 测试夹具，两个测试 target 共用 | 2 |
+| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件，打开前核对 UUID 与各张表在不在文件内；`DyldCache.hasUnmappedLocalSymbols`：这份缓存的真名读不读得到 | 公开入口；后者给宿主区分同一份缓存的两种副本 | 2 |
+| **MachOKitExtensions** `Sources/TestSupport/MachOFixtureSupport/LinkedDyldSharedCache.swift` | 新增 | 用符号链接拼出「缺 `.symbols`」「配错 `.symbols`」「`.symbols` 被截断」的缓存 | 测试夹具，公开给 swift-disassembler 的测试用 | 2、4 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolIndexStore.swift` · `CAndCPlusPlusSymbolTableRouting` | 修改 | 无名地址进 `.boundaries` | `closestSymbols` 不再答错 | 3 |
@@ -301,6 +302,7 @@ extension ImageLinkEdit {
 ### 下游影响
 
 - 发布顺序：MachOKitExtensions（次版本）→ swift-disassembler、MachOSwiftSection → RuntimeViewer。MachOKit 的修复是独立的补丁版本，不挡别的库。
+- **`.symbols` 不完整**：MachOKit 已发布的版本打开它会中止进程，本库在打开前自己核对，不靠 MachOKit 的修复。
 - **输出会变**：真机缓存上，`swift-disassembler` 的函数清单、反汇编与引用多出名字；`swift-section` 的接口、`dump` 多出非公开成员与各种访问器，iOS 26.0 的 SwiftUI 接口由 64,834 行变为 113,178 行。用旧版本生成的 iOS ABI 基线仍可比较：快照记着「这一侧没有本地符号」，看不到的成员不会被当成新增；想比较非公开成员就重新生成。
 - **内存与耗时**：真机缓存镜像的索引与 macOS 的一样大了，数字见实测结果。
 
@@ -317,8 +319,9 @@ extension ImageLinkEdit {
      - iOS 15 起的 arm64e 与 watchOS 的 armv7k、arm64_32 缓存按 16 字节条目解析
      - 每份缓存的条目首尾相接，条数之和等于符号总数
      - `entry(for:in:)` 对 iOS 14.0 的 UIKitCore 答出的区间，其地址都落在 UIKitCore 的段里
+     - 放不下文件头的文件打不开、抛错，不中止进程
    - 验收：先跑新测试看它在 iOS 14.0 上失败，修完 `swift test --filter DyldCacheLocalSymbolsEntryFormatTests` 退出码 0；没有挂载缓存卷的机器上测试跳过并说明原因
-   - 证据：修前 5 个测试 10 处失败（iOS 13.0、14.0 与合成的 12 字节缓存），修后同一命令退出码 0、5 个全过。
+   - 证据：修前 5 个测试 10 处失败（iOS 13.0、14.0 与合成的 12 字节缓存），修后同一命令退出码 0、6 个全过。
      其余测试 86 个里 3 个失败，都是 `ArchiveFileTests` 找不到本机 Xcode 没有的 `libclang_rt.osx.a`，与改动无关
 2. **MachOKitExtensions 新增目录、真名表与公开入口**（已完成）—— `UnmappedLocalSymbols/` 三个文件与测试夹具
    - 依赖：无
@@ -329,9 +332,10 @@ extension ImageLinkEdit {
      - `.symbols` 不在、UUID 不符时答空集合
      - 普通文件、macOS 缓存的镜像答空集合，不触碰文件系统里的 `.symbols`
      - 条目的起点、条数或名字下标越界时跳过，不 trap
+     - `.symbols` 被截断（0 字节、只剩文件头、只剩条目表）时答空集合，`hasUnmappedLocalSymbols` 为假
      - 遍历整个缓存的镜像，`.symbols` 只打开一次
    - 验收：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存
-   - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，10 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
+   - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，11 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
 3. **`SymbolSweep` 用上真名**（已完成）—— `SymbolSweep`、`SymbolTableRouting`、`SymbolIndexStore` 与实现说明
    - 依赖：步骤 2
    - 行为：
@@ -344,7 +348,7 @@ extension ImageLinkEdit {
    - 证据：上述测试修前 8 处失败，修后退出码 0。UIKitCore 由 3,922 行、6.0 MB、0.09 秒变为 252,657 行、30.2 MB、0.32 秒；
      AppKit、QuartzCore 的摘要前后相同（`b5b1ba74f8d17e2a`、`cb90d0268a8322e3`）。
      全套只有 `cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 失败，`main` 上单跑同样失败
-4. **swift-disassembler 用上真名** —— 改动地图里 swift-disassembler 的各行
+4. **swift-disassembler 用上真名**（已完成）—— 改动地图里 swift-disassembler 的各行
    - 依赖：步骤 2
    - 行为：
      - `functions` 在 iOS 26.0 的 QuartzCore 与 CoreBluetooth 上不再有「`.symbols` 里有名字却显示无名」的函数
@@ -354,7 +358,9 @@ extension ImageLinkEdit {
      - 经间接符号表解析的桩，名字与改动前相同
      - macOS 27.2 缓存上 `functions` 与 `symbolicate` 的输出逐字节不变
    - 验收：改动前后各存一份 `functions --json`（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 `cmp` 无差异；测试 `DeviceCacheLocalSymbolTests|DefinedSymbolIterationTests` 退出码 0
-   - 证据：（实现时填）
+   - 证据：iOS 26.0 的无名函数 7,715 → 0（QuartzCore）、984 → 0（CoreBluetooth）；macOS 27.2 的 QuartzCore、CoreBluetooth、SwiftUI
+     三份 `functions --json` `cmp` 无差异；没有 `.symbols` 的同一份缓存输出不变。整份 macOS 缓存的 `refs --symbol` 前后都约 1.5 秒 CPU。
+     全部测试 target 退出码 0（1,531 个测试）
 5. **MachOSwiftSection 接上**（已完成）—— `MachOThunkEnvironment`、`Package.swift` 与受影响的期望
    - 依赖：步骤 3
    - 行为：
@@ -404,4 +410,6 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 | 2026-12-22 | iOS 14 及更早一起支持 | 只差 MachOKit 的条目格式修复，格式已在真实缓存上核对 |
 | 2026-12-22 | 用户批准，开始实现 | 状态改为 Accepted；用带验收，主会话自己实现，不逐步交给 subagent |
 | 2026-12-22 | 真名表只用一个类型 | 原定公开集合与 SPI 原始表两个类型；实现发现一个集合加两个 SPI 方法就能同时服务建索引与直接读内存，32 位缓存也不用另写 |
+| 2026-12-22 | 打开 `.symbols` 前先核对它是否完整 | 被截断的文件会让 MachOKit 中止进程；只剩条目表的文件曾被当成「读得到真名」，RuntimeViewer 会把缺名字的结果存进有名字的目录 |
+| 2026-12-22 | 同一地址上有名字的符号优先于被抹名的 | iOS 26.0 的 GroupActivities 把一个导出函数先列成 `<redacted>`、又列了一次真名 |
 | 2026-12-22 | 不经 MachOKit 解析条目与名字 | 它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版 |

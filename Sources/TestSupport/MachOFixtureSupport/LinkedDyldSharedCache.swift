@@ -7,9 +7,9 @@ import MachOKit
 ///
 /// The directory is there for as long as `withMainFile` runs its body: a
 /// cache opens its `.symbols` file only when something asks for it.
-package enum LinkedDyldSharedCache {
+public enum LinkedDyldSharedCache {
     /// The `.symbols` file to put beside the cache.
-    package enum SymbolFile {
+    public enum SymbolFile {
         case none
         /// A link to the archived cache's own.
         case original
@@ -19,15 +19,33 @@ package enum LinkedDyldSharedCache {
     }
 
     /// Runs `body` with the main file of a linked copy of `archivedCache`.
-    package static func withMainFile<Result>(
+    public static func withMainFile<Result>(
+        of archivedCache: DyldSharedCachePath,
+        symbolFile: SymbolFile,
+        isolation: isolated (any Actor)? = #isolation,
+        _ body: (URL) async throws -> Result
+    ) async throws -> Result {
+        let mainFileURL = try makeLinkedCopy(of: archivedCache, symbolFile: symbolFile)
+        defer { try? FileManager.default.removeItem(at: mainFileURL.deletingLastPathComponent()) }
+        return try await body(mainFileURL)
+    }
+
+    /// Runs `body` with the main file of a linked copy of `archivedCache`.
+    public static func withMainFile<Result>(
         of archivedCache: DyldSharedCachePath,
         symbolFile: SymbolFile,
         _ body: (URL) throws -> Result
     ) throws -> Result {
+        let mainFileURL = try makeLinkedCopy(of: archivedCache, symbolFile: symbolFile)
+        defer { try? FileManager.default.removeItem(at: mainFileURL.deletingLastPathComponent()) }
+        return try body(mainFileURL)
+    }
+
+    /// The main file of a linked copy, in a directory of its own.
+    private static func makeLinkedCopy(of archivedCache: DyldSharedCachePath, symbolFile: SymbolFile) throws -> URL {
         let fileManager = FileManager.default
         let directoryURL = fileManager.temporaryDirectory.appendingPathComponent("LinkedDyldSharedCache-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: directoryURL) }
 
         let mainFileName = archivedCache.url.lastPathComponent
         let symbolFileName = mainFileName + ".symbols"
@@ -47,14 +65,14 @@ package enum LinkedDyldSharedCache {
         case .contents(let contents):
             try contents.write(to: symbolFileURL)
         }
-        return try body(directoryURL.appendingPathComponent(mainFileName))
+        return directoryURL.appendingPathComponent(mainFileName)
     }
 }
 
 extension DyldSharedCachePath {
     /// Whether the cache's main file is there: the archive is a volume that
     /// need not be mounted.
-    package var isAvailable: Bool {
+    public var isAvailable: Bool {
         FileManager.default.fileExists(atPath: path)
     }
 }
