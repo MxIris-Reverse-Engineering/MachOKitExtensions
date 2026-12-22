@@ -1,14 +1,14 @@
-# Draft - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析（跨仓：MachOKit、MachOKitExtensions）
+# 0010 - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析（跨仓：MachOKit、MachOKitExtensions）
 
-- **状态**: In Progress
+- **状态**: Implemented
 - **作者**: JH
 - **创建日期**: 2026-12-21
-- **最后更新**: 2026-12-21
+- **最后更新**: 2026-12-22
 - **所属愿景**: 无
 - **关联提案**: [0009](0009-kernelcache-and-non-rtti-cplusplus-classes.md)（前置基线：高位内核地址、按段 `fileoff` 解析 chained fixups 与 `seg_info_offset == 0` 跳过）
-- **实现分支 / PR**: `feature/section-chained-fixups-and-cross-segment-relative-offsets`（跨 `MachOKit` 与 `MachOKitExtensions`，叠在各自 `feature/kernelcache-and-non-rtti-cplusplus-classes` 之上）
+- **实现分支 / PR**: `feature/section-chained-fixups-and-cross-segment-relative-offsets`（已合入 `MachOKit` `0.55.105` 与 `MachOKitExtensions` `3.10.0`）
 - **配套文档**: [ReadingContextAbstraction.md](../Internal/ReadingContextAbstraction.md)（已同批同步跨段 BSS 相对偏移规则）与 `MachOKit` DocC `RebasesBindsAndChainedFixups.md`
-- **网页版**: `draft-section-chained-fixups-and-cross-segment-relative-offsets.html`
+- **网页版**: `0010-section-chained-fixups-and-cross-segment-relative-offsets.html`
 
 ## 摘要
 
@@ -311,3 +311,4 @@ C1. **[已完成] 检查点：真实固件双样本零报错端到端验证** �
 | 2026-12-21 | 步骤 3 细节 | `MachOFile.advanceFileOffset(_:byVirtualDelta:)` 定为 `package` 访问级别供 `MachOReading` 调用而不扩大公开 API 面；`SegmentFileMapping` 存 `virtualMemorySize` 与 `min(fileSize, virtualMemorySize)` 守卫段尾溢出与畸形段，并同步更新 `Documentations/Internal/ReadingContextAbstraction.md`。 |
 | 2026-12-21 | 审查加固 | 审查后收紧 `MachOFile`/`MachOImage` 节回退下界至 `headerSize + header.layout.sizeofcmds` 并为 `MachOImage` 补 `textSegment.unsignedFileOffset == 0` 守卫，同步更新 `MachOKit` DocC 与提案正文/网页版。 |
 | 2026-12-21 | 实现完成 | 实现与三轮独立审查全部通过，待用户看过后收尾（双仓分支叠在 `feature/kernelcache-and-non-rtti-cplusplus-classes` 上，暂保留在远端功能分支）。 |
+| 2026-12-22 | Implemented | 落地编号 0010，发布 `MachOKit` `0.55.105` 与 `MachOKitExtensions` `3.10.0`；文档检查：已同步 `ReadingContextAbstraction.md` 与 `MachOKit` DocC，无需新增使用指南或术语表条目。 |

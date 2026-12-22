@@ -181,8 +181,10 @@ let package = Package(
                 // (`fileBytes`, SPI Support), which every MachOReading read of
                 // a `MachOFile` goes through. 0.55.104 adds MH_FILESET child
                 // MachOFile support, high-half kernel address handling, and
-                // segment-fileoff chained fixups.
-                from: "0.55.104"
+                // segment-fileoff chained fixups. 0.55.105 adds the
+                // `(__TEXT, __chain_fixups)` section fallback and generalizes
+                // `highHalfCanonicalMask` for arbitrary high-half bit widths.
+                from: "0.55.105"
             )
         ),
         .package(

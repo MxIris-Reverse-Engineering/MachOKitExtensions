@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</title>
+<title>0010 - 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</title>
 <style id="proposal-page-style">
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
@@ -177,13 +177,13 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
-  <h1><span class="proposal-number">Draft</span> 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</h1>
+  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">0010</span></p>
+  <h1><span class="proposal-number">0010</span> 节内 Chained Fixups、通用高半区掩码与跨段相对偏移解析</h1>
   <dl class="meta">
-    <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
-    <div><dt>最后更新</dt><dd>2026-12-21</dd></div>
+    <div><dt>状态</dt><dd><span class="status status-implemented">Implemented</span></dd></div>
+    <div><dt>最后更新</dt><dd>2026-12-22</dd></div>
     <div><dt>项目类型</dt><dd>库（跨 MachOKit / MachOKitExtensions）</dd></div>
-    <div><dt>原文</dt><dd><code>draft-section-chained-fixups-and-cross-segment-relative-offsets.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0010-section-chained-fixups-and-cross-segment-relative-offsets.md</code></dd></div>
   </dl>
 </header>
 
@@ -348,7 +348,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details open>
-    <summary>10 条，最近一条：2026-12-21 实现完成</summary>
+    <summary>11 条，最近一条：2026-12-22 Implemented</summary>
     <div class="details-body">
       <div class="table-wrap">
       <table>
@@ -364,6 +364,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
           <tr><td class="numeric">2026-12-21</td><td>步骤 3 细节</td><td><code>MachOFile.advanceFileOffset(_:byVirtualDelta:)</code> 设为 <code>package</code> 访问级别，<code>SegmentFileMapping</code> 存 <code>virtualMemorySize</code> 防溢出，并同步更新 <code>ReadingContextAbstraction.md</code>。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>审查加固</td><td>审查后收紧节回退下界至 <code>headerSize + header.layout.sizeofcmds</code> 并补 <code>MachOImage</code> 非零 <code>__TEXT.fileoff</code> 守卫，同步更新 <code>MachOKit</code> DocC 与提案正文/网页版。</td></tr>
           <tr><td class="numeric">2026-12-21</td><td>实现完成</td><td>实现与三轮独立审查全部通过，待用户看过后收尾（双仓分支叠在 <code>feature/kernelcache-and-non-rtti-cplusplus-classes</code> 上，暂保留在远端功能分支）。</td></tr>
+          <tr><td class="numeric">2026-12-22</td><td>Implemented</td><td>落地编号 0010，发布 <code>MachOKit</code> <code>0.55.105</code> 与 <code>MachOKitExtensions</code> <code>3.10.0</code>；文档检查：已同步 <code>ReadingContextAbstraction.md</code> 与 <code>MachOKit</code> DocC，无需新增使用指南或术语表条目。</td></tr>
         </tbody>
       </table>
       </div>
