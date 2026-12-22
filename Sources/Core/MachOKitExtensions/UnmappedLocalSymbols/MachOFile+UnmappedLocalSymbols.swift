@@ -80,14 +80,14 @@ extension DyldCache {
     /// header, the mapping tables the header lists and the header of its local
     /// symbols go.
     private static func isCompleteSymbolFile(at url: URL, withUUID uuid: UUID) -> Bool {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? file.close() }
-        let headerSize = MemoryLayout<DyldCacheHeader.Layout>.size
-        guard let headerBytes = try? file.read(upToCount: headerSize), headerBytes.count == headerSize,
-              let fileSize = try? file.seekToEnd()
+        // Mapped, so that only the header's page of a gigabyte is read;
+        // `FileHandle`'s throwing reads need a later system than this package.
+        guard let contents = try? Data(contentsOf: url, options: .alwaysMapped),
+              contents.count >= MemoryLayout<DyldCacheHeader.Layout>.size
         else { return false }
-        let header = headerBytes.withUnsafeBytes { $0.loadUnaligned(as: DyldCacheHeader.Layout.self) }
-        guard headerBytes.starts(with: "dyld_".utf8), UUID(uuid: header.uuid) == uuid else { return false }
+        let fileSize = UInt64(contents.count)
+        let header = contents.withUnsafeBytes { $0.loadUnaligned(as: DyldCacheHeader.Layout.self) }
+        guard contents.starts(with: "dyld_".utf8), UUID(uuid: header.uuid) == uuid else { return false }
 
         func holds(offset: UInt64, count: UInt64, elementSize: Int) -> Bool {
             guard case (let size, false) = count.multipliedReportingOverflow(by: UInt64(elementSize)),
@@ -105,9 +105,11 @@ extension FullDyldCache {
     /// Whether the names of the local symbols this cache keeps out of its
     /// images can be read — `DyldCache.hasUnmappedLocalSymbols`.
     ///
-    /// The first answer opens the `.symbols` file, which the cache then keeps:
-    /// ask before sharing the cache between threads, instead of reading
-    /// `symbolCache`, which stops the process on a file cut short.
+    /// Ask this before sharing the cache between threads, instead of reading
+    /// `symbolCache`, which stops the process on a file cut short. The answer
+    /// is worked out once per cache file in a process, which opens the
+    /// `.symbols` file; the files of a cache are taken not to change while the
+    /// process runs.
     public var hasUnmappedLocalSymbols: Bool {
         mainCache.hasUnmappedLocalSymbols
     }

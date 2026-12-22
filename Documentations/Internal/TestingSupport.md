@@ -23,7 +23,8 @@
 
 | 模块 | 文件 | 内容 |
 |---|---|---|
-| `MachOFixtureSupport` | `DyldSharedCachePath` | cache 的主文件路径与版本轴标签；`current`、`macOS(_:)`、`iOS(_:)`（归档卷 `/Volumes/DyldSharedCaches/<平台>/<版本>/`） |
+| `MachOFixtureSupport` | `DyldSharedCachePath` | cache 的主文件路径与版本轴标签；`current`、`macOS(_:)`、`iOS(_:)`（归档卷 `/Volumes/DyldSharedCaches/<平台>/<版本>/`）；`isAvailable`（卷没挂载时为假） |
+| | `LinkedDyldSharedCache` | 在临时目录里用符号链接拼一份归档 cache 的副本，`.symbols` 文件由测试指定：没有、原来那份、别的 cache 的、任意字节；目录只在 `withMainFile` 的闭包里有效 |
 | | `MachOImageName`、`MachOFileName`、`XcodeMachOFileName` | 进程里镜像的名字、磁盘上的文件（含 `.app`、`.framework`）、Xcode 里的文件 |
 | | `Opening` | `loadFromFile(named:)`、`MachOImage(named:)`、`DyldCache` / `FullDyldCache` 的 `init(path:)` 与 `machOFile(named:)` |
 | | `HostSlice` | 挑本进程 CPU 的 slice |
