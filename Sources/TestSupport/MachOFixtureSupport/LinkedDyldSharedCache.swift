@@ -5,8 +5,9 @@ import MachOKit
 /// archived cache's, except for the `.symbols` file, which the test chooses:
 /// what someone has who copied a cache without it, or beside the wrong one.
 ///
-/// The directory is removed when the value is released.
-package final class LinkedDyldSharedCache {
+/// The directory is there for as long as `withMainFile` runs its body: a
+/// cache opens its `.symbols` file only when something asks for it.
+package enum LinkedDyldSharedCache {
     /// The `.symbols` file to put beside the cache.
     package enum SymbolFile {
         case none
@@ -17,18 +18,18 @@ package final class LinkedDyldSharedCache {
         case contents(Data)
     }
 
-    package let mainFileURL: URL
-
-    private let directoryURL: URL
-
-    package init(of archivedCache: DyldSharedCachePath, symbolFile: SymbolFile) throws {
+    /// Runs `body` with the main file of a linked copy of `archivedCache`.
+    package static func withMainFile<Result>(
+        of archivedCache: DyldSharedCachePath,
+        symbolFile: SymbolFile,
+        _ body: (URL) throws -> Result
+    ) throws -> Result {
         let fileManager = FileManager.default
         let directoryURL = fileManager.temporaryDirectory.appendingPathComponent("LinkedDyldSharedCache-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        self.directoryURL = directoryURL
-        let mainFileName = archivedCache.url.lastPathComponent
-        self.mainFileURL = directoryURL.appendingPathComponent(mainFileName)
+        defer { try? fileManager.removeItem(at: directoryURL) }
 
+        let mainFileName = archivedCache.url.lastPathComponent
         let symbolFileName = mainFileName + ".symbols"
         for fileURL in try fileManager.contentsOfDirectory(at: archivedCache.url.deletingLastPathComponent(), includingPropertiesForKeys: nil) {
             let fileName = fileURL.lastPathComponent
@@ -46,10 +47,7 @@ package final class LinkedDyldSharedCache {
         case .contents(let contents):
             try contents.write(to: symbolFileURL)
         }
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(at: directoryURL)
+        return try body(directoryURL.appendingPathComponent(mainFileName))
     }
 }
 

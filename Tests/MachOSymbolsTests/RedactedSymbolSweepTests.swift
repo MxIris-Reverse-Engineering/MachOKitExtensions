@@ -38,17 +38,21 @@ struct RedactedSymbolSweepTests {
 
     @Test("no symbol is indexed as <redacted>", arguments: [true, false])
     func redactedIsNoName(hasSymbolsFile: Bool) throws {
-        let cache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: hasSymbolsFile ? .original : .none)
         let store = SymbolIndexStore(languageRegistry: StandInRecognition.swiftAndObjectiveCRuntimeRegistry)
-        #expect(!store.containsSymbol(named: "<redacted>", in: try Self.image(inCacheAt: cache.mainFileURL).machOFile))
+        try LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: hasSymbolsFile ? .original : .none) { mainFileURL in
+            let (quartzCore, _) = try Self.image(inCacheAt: mainFileURL)
+            #expect(!store.containsSymbol(named: "<redacted>", in: quartzCore))
+            #expect(store.containsSymbol(named: Self.localFunctionName, in: quartzCore) == hasSymbolsFile)
+        }
     }
 
     @Test("without the .symbols file, an address in a redacted function has no closest symbol")
     func redactedFunctionIsABoundary() throws {
-        let cache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .none)
         let store = SymbolIndexStore(languageRegistry: StandInRecognition.swiftAndObjectiveCRuntimeRegistry)
-        let (quartzCore, sharedRegionStart) = try Self.image(inCacheAt: cache.mainFileURL)
-        #expect(store.closestSymbols(at: Int(Self.localFunctionAddress - sharedRegionStart) + 4, in: quartzCore) == nil)
+        try LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: .none) { mainFileURL in
+            let (quartzCore, sharedRegionStart) = try Self.image(inCacheAt: mainFileURL)
+            #expect(store.closestSymbols(at: Int(Self.localFunctionAddress - sharedRegionStart) + 4, in: quartzCore) == nil)
+        }
     }
 
     @Test("a table of Swift names knows an iOS image kept its local symbols")

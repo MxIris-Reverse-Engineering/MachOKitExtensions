@@ -38,22 +38,18 @@ struct UnmappedLocalSymbolTests {
 
     @Test("a cache without its .symbols file has none")
     func missingSymbolsFile() throws {
-        let cache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .none)
-        #expect(try quartzCore(in: cache).unmappedLocalSymbols.isEmpty)
+        #expect(try quartzCoreSymbols(besideSymbolFile: .none).isEmpty)
     }
 
     @Test("a cache beside another cache's .symbols file has none")
     func symbolsFileOfAnotherCache() throws {
-        let cache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .linked(to: URL(fileURLWithPath: DyldSharedCachePath.iOS("16.0").path + ".symbols")))
-        #expect(try quartzCore(in: cache).unmappedLocalSymbols.isEmpty)
+        #expect(try quartzCoreSymbols(besideSymbolFile: .linked(to: URL(fileURLWithPath: DyldSharedCachePath.iOS("16.0").path + ".symbols"))).isEmpty)
     }
 
     @Test("a copy without the .symbols file does not hide the symbols of one that has it")
     func copiesOfOneCacheAnswerForThemselves() throws {
-        let incompleteCache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .none)
-        #expect(try quartzCore(in: incompleteCache).unmappedLocalSymbols.isEmpty)
-        let completeCache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .original)
-        #expect(try quartzCore(in: completeCache).unmappedLocalSymbols.count == 17498)
+        #expect(try quartzCoreSymbols(besideSymbolFile: .none).isEmpty)
+        #expect(try quartzCoreSymbols(besideSymbolFile: .original).count == 17498)
     }
 
     @Test("a standalone file and an image of the host's cache have none")
@@ -76,6 +72,14 @@ struct UnmappedLocalSymbolTests {
         let symbolFile = try #require(quartzCore.unmappedLocalSymbols.cacheFile)
         #expect(runtimeLibrary.unmappedLocalSymbols.cacheFile === symbolFile)
         #expect(quartzCore.unmappedLocalSymbols.cacheFile === symbolFile)
+    }
+
+    @Test("a cache says whether the names it keeps apart can be read")
+    func cacheKnowsWhetherItHasThem() throws {
+        #expect(try DyldCache(url: DyldSharedCachePath.iOS("26.0").url).hasUnmappedLocalSymbols)
+        #expect(try DyldCache(url: DyldSharedCachePath.iOS("14.0").url).hasUnmappedLocalSymbols)
+        #expect(try !LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: .none) { try DyldCache(url: $0).hasUnmappedLocalSymbols })
+        #expect(try !DyldCache(url: try #require(FullDyldCache.cachedHost).url).hasUnmappedLocalSymbols)
     }
 
     // MARK: - Malformed files
@@ -164,12 +168,13 @@ struct UnmappedLocalSymbolTests {
             imageOffset: UInt64(imageInfo.address) - archivedCache.header.sharedRegionStart
         )
         spoil(&contents)
-        let cache = try LinkedDyldSharedCache(of: .iOS("26.0"), symbolFile: .contents(contents.data))
-        return try quartzCore(in: cache).unmappedLocalSymbols
+        return try quartzCoreSymbols(besideSymbolFile: .contents(contents.data))
     }
 
-    private func quartzCore(in cache: LinkedDyldSharedCache) throws -> MachOFile {
-        try #require(try FullDyldCache(url: cache.mainFileURL).machOFile(by: .path(quartzCorePath)))
+    private func quartzCoreSymbols(besideSymbolFile symbolFile: LinkedDyldSharedCache.SymbolFile) throws -> UnmappedLocalSymbols {
+        try LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: symbolFile) { mainFileURL in
+            try #require(try FullDyldCache(url: mainFileURL).machOFile(by: .path(quartzCorePath))).unmappedLocalSymbols
+        }
     }
 }
 #endif
