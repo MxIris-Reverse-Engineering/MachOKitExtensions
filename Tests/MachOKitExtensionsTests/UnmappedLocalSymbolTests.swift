@@ -101,9 +101,7 @@ struct UnmappedLocalSymbolTests {
     /// and the entries well before 128 KB; the names come 200 MB later.
     @Test("a .symbols file cut short gives no symbols, and the cache says it has none", arguments: [0, 0x100, 0x400, 0x20000])
     func symbolsFileCutShort(byteCount: Int) throws {
-        let originalFile = try FileHandle(forReadingFrom: URL(fileURLWithPath: DyldSharedCachePath.iOS("26.0").path + ".symbols"))
-        defer { try? originalFile.close() }
-        let contents = try originalFile.read(upToCount: byteCount) ?? Data()
+        let contents = Data(try Data(contentsOf: URL(fileURLWithPath: DyldSharedCachePath.iOS("26.0").path + ".symbols"), options: .alwaysMapped).prefix(byteCount))
         try LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: .contents(contents)) { mainFileURL in
             let cache = try FullDyldCache(url: mainFileURL)
             #expect(try #require(cache.machOFile(by: .path(quartzCorePath))).unmappedLocalSymbols.isEmpty)

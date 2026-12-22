@@ -13,9 +13,7 @@ import MachOKitExtensions
 struct IncompleteSymbolFileOpeningTests {
     @Test("a dependency cache opens beside a .symbols file cut short", arguments: [0, 0x100, 0x228])
     func opensBesideAnIncompleteSymbolFile(byteCount: Int) throws {
-        let originalFile = try FileHandle(forReadingFrom: URL(fileURLWithPath: DyldSharedCachePath.iOS("26.0").path + ".symbols"))
-        defer { try? originalFile.close() }
-        let contents = try originalFile.read(upToCount: byteCount) ?? Data()
+        let contents = Data(try Data(contentsOf: URL(fileURLWithPath: DyldSharedCachePath.iOS("26.0").path + ".symbols"), options: .alwaysMapped).prefix(byteCount))
         try LinkedDyldSharedCache.withMainFile(of: .iOS("26.0"), symbolFile: .contents(contents)) { mainFileURL in
             let cache = try SharedDyldCacheOpenings.cache(at: mainFileURL)
             #expect(cache.machOFile(by: .path("/usr/lib/libobjc.A.dylib")) != nil)

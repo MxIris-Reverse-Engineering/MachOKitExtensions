@@ -247,7 +247,7 @@ public struct UnmappedLocalSymbols: RandomAccessCollection, @unchecked Sendable 
 struct UnmappedLocalSymbolDirectory: Sendable {
     init?(cacheFile: DyldCache, mainHeader: DyldCacheHeader)
     func symbolRange(of machOFile: MachOFile, sharedRegionStart: UInt64) -> Range<Int>?
-    static func directory(ofCache: DyldCache, cacheFile: @autoclosure () -> DyldCache?) -> UnmappedLocalSymbolDirectory?
+    static func directory(ofCache mainCache: DyldCache, cacheFile: (_ mainCache: DyldCache) -> DyldCache?) -> UnmappedLocalSymbolDirectory?
 }
 ```
 

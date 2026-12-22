@@ -42,5 +42,12 @@
 
 - **裁决**：不修（2026-12-22）。
 - **发现**：`Sources/Core/MachOKitExtensions/MachORepresentableWithCache.swift` 的 `makeIdentifier()` 给 cache 镜像的键是镜像路径、镜像 UUID 与 cache UUID。同一进程先给缺 `.symbols` 的副本建索引、再查带 `.symbols` 的副本（或反过来），`SymbolIndexStore.shared` 等会把先建的那份交给后者，静默少名字或多名字。真名目录自己的键带路径，不受影响。
-- **为什么不修**：要同一进程读两份 UUID 相同、只差这个文件的 cache 才会碰到；RuntimeViewer 每个文件一个进程，`swift-section diff` 比两份相同的 cache 没有意义。而 `MachOTargetIdentifier.dyldCacheImage` 是公开枚举的 case，加关联值或加新 case 会让已发布的 MachOSwiftSection 0.29.0 编不过或把这类镜像当成不在 cache 里。
-- **复审条件**：本库发下一个大版本时；或出现一个进程里要同时读两种副本的宿主。
+- **为什么不修**：要同一进程读两份 UUID 相同、只差这个文件的 cache 才会碰到；RuntimeViewer 每个文件一个进程，`swift-section diff` 比两份相同的 cache 没有意义。给公开枚举 `MachOTargetIdentifier.dyldCacheImage` 加关联值或加新 case 不可取：已发布的 MachOSwiftSection 0.29.0 会编不过，或把这类镜像当成不在 cache 里。要修时有兼容的做法：`makeIdentifier()` 给缺真名的副本的 `path` 加限定后缀，同一函数里的 `.filesetImage` 已经这样做，键的相等比较包含路径。
+- **复审条件**：出现一个进程里要同时读两种副本的宿主。
+
+## A6 — `.symbols` 的完整性在一个进程里只核对一次（2026-12-22 提案 `device-cache-local-symbols` 的自审，正确性类）
+
+- **裁决**：不修（2026-12-22）。
+- **发现**：`UnmappedLocalSymbolDirectory` 按「cache UUID + 路径」记住第一次的结果。同一进程核对过之后，`.symbols` 被截断或换成别的，再新开一个 `FullDyldCache` 会直接打开坏文件。
+- **为什么不修**：cache 的每个文件都以映射方式读，读的途中被改写本来就没有保证，不只是这一个文件；每次重新核对要为四千多个镜像各多一次文件访问。
+- **复审条件**：出现长期运行、又会在运行中替换 cache 文件的宿主。
