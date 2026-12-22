@@ -107,7 +107,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **MachOKit** `Tests/MachOKitTests/DyldCacheLocalSymbolsEntryFormatTests.swift` | 新增 | 新旧各架构缓存的条目首尾相接、总数对得上 | 钉住格式判断 | 1 |
 | **MachOKitExtensions** `Sources/Core/MachOKitExtensions/UnmappedLocalSymbols/UnmappedLocalSymbolDirectory.swift` · `UnmappedLocalSymbolDirectory` | 新增 | 一份缓存的条目目录：解析、排序、二分、越界检查，按缓存 UUID 与路径保留 | 避免每个镜像线性查找 | 2 |
 | **MachOKitExtensions** `…/UnmappedLocalSymbols/UnmappedLocalSymbols.swift` · `UnmappedLocalSymbols` | 新增 | 一个镜像的真名表：公开的集合，加上给同族库的原始条目与名字指针（SPI）；持有所在文件；判断抹名的函数 | 32 位与 64 位缓存、建索引与直接读内存共用一个类型 | 2 |
-| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件、核对 UUID | 公开入口 | 2 |
+| **MachOKitExtensions** `…/UnmappedLocalSymbols/MachOFile+UnmappedLocalSymbols.swift` | 新增 | `MachOFile.unmappedLocalSymbols`：选文件、核对 UUID；`DyldCache.hasUnmappedLocalSymbols`：这份缓存的真名读不读得到 | 公开入口；后者给宿主区分同一份缓存的两种副本 | 2 |
 | **MachOKitExtensions** `Sources/TestSupport/MachOFixtureSupport/LinkedDyldSharedCache.swift` | 新增 | 用符号链接拼出「缺 `.symbols`」「配错 `.symbols`」的缓存 | 测试夹具，两个测试 target 共用 | 2 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
@@ -207,6 +207,12 @@ extension MachOFile {
     /// the simulators), and when the `.symbols` file is missing or belongs to
     /// another cache.
     public var unmappedLocalSymbols: UnmappedLocalSymbols { get }
+}
+
+extension DyldCache {
+    /// Whether the names of the local symbols this cache keeps out of its
+    /// images can be read.
+    public var hasUnmappedLocalSymbols: Bool { get }
 }
 
 public struct UnmappedLocalSymbols: RandomAccessCollection, @unchecked Sendable {
@@ -321,7 +327,7 @@ extension ImageLinkEdit {
      - 条目的起点、条数或名字下标越界时跳过，不 trap
      - 遍历整个缓存的镜像，`.symbols` 只打开一次
    - 验收：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，其中越界与 UUID 不符用合成文件，其余用真实缓存
-   - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，9 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
+   - 证据：`swift test --filter UnmappedLocalSymbolTests` 退出码 0，10 个测试全过；iOS 13.0、14.0、15.0、26.0 与 watchOS 26.6（32 位）的 libobjc 每个抹名地址都有真名
 3. **`SymbolSweep` 用上真名**（已完成）—— `SymbolSweep`、`SymbolTableRouting`、`SymbolIndexStore` 与实现说明
    - 依赖：步骤 2
    - 行为：
