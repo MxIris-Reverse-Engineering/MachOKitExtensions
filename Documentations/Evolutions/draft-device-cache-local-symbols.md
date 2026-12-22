@@ -370,7 +370,7 @@ extension ImageLinkEdit {
    - 验收：改动前后各存一份 `functions --json`（iOS 26.0 两个镜像、macOS 27.2 的 QuartzCore）比较 → iOS 的无名数由 7,715 与 984 降到 0，macOS 那份 `cmp` 无差异；测试 `DeviceCacheLocalSymbolTests|DefinedSymbolIterationTests` 退出码 0
    - 证据：iOS 26.0 的无名函数 7,715 → 0（QuartzCore）、984 → 0（CoreBluetooth）；macOS 27.2 的 QuartzCore、CoreBluetooth、SwiftUI
      三份 `functions --json` `cmp` 无差异；没有 `.symbols` 的同一份缓存输出不变。整份 macOS 缓存的 `refs --symbol` 前后都约 1.5 秒 CPU。
-     全部测试 target 退出码 0（1,532 个测试）
+     全部测试 target 退出码 0（1,535 个测试）
 5. **MachOSwiftSection 接上**（已完成）—— `MachOThunkEnvironment`、`Package.swift` 与受影响的期望
    - 依赖：步骤 3
    - 行为：
