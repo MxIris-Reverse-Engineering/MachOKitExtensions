@@ -382,14 +382,15 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
    - 证据：iOS 三份取 SwiftUI，两个工具各 20/20 一致。watchOS 26.6 的 SwiftUI 被 Apple 剥空（条目在、条数为 0），改取 WorkoutUI，
      `swift-section` 20/20；swift-disassembler 只读 arm64，不支持 arm64_32，未比
 
-6. **RuntimeViewer 接上** —— 改动地图里 RuntimeViewer 的各行
+6. **RuntimeViewer 接上**（已完成）—— 改动地图里 RuntimeViewer 的各行
    - 依赖：步骤 3、5
    - 行为：
      - 文件引擎打开 iOS 26.0 缓存，QuartzCore 的 C++ 对象包含非导出的类与命名空间
      - 有与没有 `.symbols` 的同一份缓存，派生数据写进不同目录
      - 本机与 DriverKit 的派生数据目录名不变
    - 验收：RuntimeViewerCore 新测试用 `.file` 引擎列出 QuartzCore 的 C++ 对象并核对，两种构建配置下退出码 0；Tuist 或 Xcode 构建通过。要你看：在 App 里打开 iOS 26.0 缓存，QuartzCore 的 C++ 列表是否正常、打开速度能否接受
-   - 证据：（实现时填）
+   - 证据：`DeviceCacheFileModeTests`、`FileDerivedDataIdentityTests` 等新测试退出码 0。RuntimeViewerCore 全套在两种构建配置下各有一批等待超时
+     （同机多个会话在编译，负载 50–100），这些 suite 单独重跑全部通过。App 构建见「实测结果」；界面与打开速度：要你看
 
 ## 实测结果
 
