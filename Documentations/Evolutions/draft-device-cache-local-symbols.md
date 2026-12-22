@@ -3,7 +3,7 @@
 - **状态**: In Progress
 - **作者**: JH
 - **创建日期**: 2026-12-22
-- **最后更新**: 2026-12-22
+- **最后更新**: 2026-12-23
 - **所属愿景**: 无
 - **关联提案**: [0003](0003-move-macho-infrastructure-modules.md)（符号采集 `SymbolSweep` 的来历）、[0004](0004-split-symbol-language.md)（C/C++ 索引与「边界」表）、swift-disassembler [0001](https://github.com/MxIris-Reverse-Engineering/swift-disassembler/blob/main/Documentations/Evolutions/0001-move-disassembly-from-open-source-packages.md)（`ImageLinkEdit` 所在的交叉引用核心层搬去了那边）、RuntimeViewer [0061](https://github.com/MxIris-Reverse-Engineering/RuntimeViewer/blob/next/Documentations/Evolutions/0061-derived-data.md)（派生数据的键）
 - **实现分支 / PR**: 各仓 `feature/device-cache-local-symbols`
@@ -114,7 +114,7 @@ RuntimeViewer 与 swift-section 建 C++、Swift 索引时走的是另一处代�
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolSweep.swift` · `SymbolSweep` | 修改 | 两条采集腿都跳过 `<redacted>`、把它的偏移交给无名表；文件那条腿接着采真名表 | C++ 与 Swift 索引由此得到真名 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolTableRouting.swift` · `SymbolTableRouting` | 修改 | 新增 `tableForUnnamedSymbols`，默认 `nil` | 让 store 决定无名地址进哪张表 | 3 |
 | **MachOKitExtensions** `Sources/Symbols/MachOSymbols/SymbolIndexStore.swift` · `CAndCPlusPlusSymbolTableRouting` | 修改 | 无名地址进 `.boundaries` | `closestSymbols` 不再答错 | 3 |
-| **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift`、`Tests/CPlusPlusSymbolsTests/DeviceCacheScopeTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
+| **MachOKitExtensions** `Tests/MachOKitExtensionsTests/UnmappedLocalSymbolTests.swift`、`Tests/MachOSymbolsTests/RedactedSymbolSweepTests.swift`、`Tests/CPlusPlusSymbolsTests/DeviceCacheScopeTests.swift`、`Tests/MachODependenciesTests/IncompleteSymbolFileOpeningTests.swift` | 新增 | 见落地步骤的行为 | — | 2、3 |
 | **MachOKitExtensions** `Documentations/Internal/SymbolIndex.md` | 修改 | 采集规则加上抹名条目与真名表 | 实现说明随代码走 | 3 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Images/CodeImage.swift` · `CodeImage`、`ImageLinkEdit` | 修改 | `CodeImage` 从文件建时取好真名表；`ImageLinkEdit` 新增 `forEachDefinedSymbol` 与按次序取名 | 9 处循环共用一种遍历 | 4 |
 | **swift-disassembler** `Sources/CrossReferenceCore/Scanning/ImageFunctionTable.swift` | 修改 | 起点与名字取自两张表，抹名条目仍算起点 | 函数清单与反汇编有真名 | 4 |
@@ -220,6 +220,12 @@ extension DyldCache {
     public var hasUnmappedLocalSymbols: Bool { get }
 }
 
+extension FullDyldCache {
+    /// `DyldCache.hasUnmappedLocalSymbols`. Ask this before sharing the cache
+    /// between threads, instead of reading `symbolCache`.
+    public var hasUnmappedLocalSymbols: Bool { get }
+}
+
 public struct UnmappedLocalSymbols: RandomAccessCollection, @unchecked Sendable {
     public struct Element: Hashable, Sendable {
         public let name: String
@@ -240,6 +246,7 @@ public struct UnmappedLocalSymbols: RandomAccessCollection, @unchecked Sendable 
 - `unmapped` 沿用 dyld 与 MachOKit 对这份符号的叫法。
 - 不返回 MachOKit 的 `MachOFile.Symbol`：它读名字不查越界，构造器也不公开。
 - 值里持有所在的缓存文件，指针在值活着时有效。
+- 打开 `.symbols` 之前先映射它、核对文件头的 UUID，以及映射表与本地符号头在不在文件内。不用 `FileHandle` 会抛错的读法：它要 macOS 10.15.4，高于本包的最低版本。
 
 ### MachOKitExtensions：目录
 
@@ -411,6 +418,7 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 
 - iOS 26.0 SwiftUI 的完整接口由 14 秒变为 39 秒，行数由 64,834 变为 113,178；测时机器上有别的构建，只作量级参考。
 - `swift-disassembler symbolicate` 一个地址：iOS 0.54 → 0.52 秒，macOS 0.44 → 0.43 秒。
+- RuntimeViewer App（Debug，官方配置）用合并后的三个库编译通过，新代码在服务插件里。
 - 没做：RuntimeViewer 界面上的查看与打开速度，留给用户看；watchOS 只验了 `swift-section`。
 
 ## 后续项
@@ -437,3 +445,4 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 | 2026-12-22 | 索引的缓存键不区分有没有 `.symbols` | 要同一进程读两份相同的缓存才会碰到，而改公开枚举会让已发布的下游编不过；记入已裁决清单 A5 |
 | 2026-12-22 | 同一地址上有名字的符号优先于被抹名的 | iOS 26.0 的 GroupActivities 把一个导出函数先列成 `<redacted>`、又列了一次真名 |
 | 2026-12-22 | 不经 MachOKit 解析条目与名字 | 它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版 |
+| 2026-12-23 | 实现完成，待用户看过后收尾 | 不另写使用指南：用法一句话，已写进各仓 README、插件 skill 与 Wiki；没有新术语 |
