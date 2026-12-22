@@ -20,7 +20,7 @@ extension MachOFile {
     public var unmappedLocalSymbols: UnmappedLocalSymbols {
         guard isLoadedFromDyldCache, let cache else { return UnmappedLocalSymbols() }
         let mainCache = cache.mainCache ?? cache
-        guard let directory = UnmappedLocalSymbolDirectory.directory(ofCache: mainCache, cacheFile: cache.unmappedLocalSymbolFile),
+        guard let directory = cache.unmappedLocalSymbolDirectory,
               let range = directory.symbolRange(of: self, sharedRegionStart: mainCache.header.sharedRegionStart),
               let cacheFile = cache.unmappedLocalSymbolFile
         else { return UnmappedLocalSymbols() }
@@ -46,25 +46,67 @@ extension DyldCache {
     /// another cache. Two copies of one cache can differ in it, so whatever is
     /// kept about a cache beyond the process has to tell them apart.
     public var hasUnmappedLocalSymbols: Bool {
-        UnmappedLocalSymbolDirectory.directory(ofCache: mainCache ?? self, cacheFile: unmappedLocalSymbolFile) != nil
+        unmappedLocalSymbolDirectory != nil
+    }
+
+    /// `nil` when the names cannot be read.
+    fileprivate var unmappedLocalSymbolDirectory: UnmappedLocalSymbolDirectory? {
+        UnmappedLocalSymbolDirectory.directory(ofCache: mainCache ?? self) { mainCache in
+            // Asked before MachOKit opens the file, which stops the process
+            // on one too short for the tables its header lists.
+            if let symbolFileUUID = mainCache.header.namedSymbolFileUUID,
+               !Self.isCompleteSymbolFile(at: URL(fileURLWithPath: mainCache.url.path + ".symbols"), withUUID: symbolFileUUID) {
+                return nil
+            }
+            return unmappedLocalSymbolFile
+        }
     }
 
     /// The file holding this cache's unmapped local symbols: the symbols file
-    /// its main header names, when the one beside it is that file, or the main
-    /// file itself when the header names none.
+    /// beside it when its main header names one, the main file itself
+    /// otherwise. Only for a cache with an ``unmappedLocalSymbolDirectory``,
+    /// which says that the file beside it is the one named.
     ///
     /// MachOKit opens a symbols file once per full cache, or once per main
     /// cache when no full cache was opened.
     fileprivate var unmappedLocalSymbolFile: DyldCache? {
         let mainCache = mainCache ?? self
-        let header = mainCache.header
-        guard header.hasProperty(\.symbolFileUUID), header.symbolFileUUID != .zero else { return mainCache }
-        let symbolFile = if let fullCache = _cachedFullCache { try? fullCache.symbolCache } else { try? mainCache.symbolCache }
-        guard let symbolFile, symbolFile.header.uuid == header.symbolFileUUID else { return nil }
-        return symbolFile
+        guard mainCache.header.namedSymbolFileUUID != nil else { return mainCache }
+        if let fullCache = _cachedFullCache { return try? fullCache.symbolCache }
+        return try? mainCache.symbolCache
+    }
+
+    /// Whether the file at `url` is the symbols file with `uuid` as far as its
+    /// header, the mapping tables the header lists and the header of its local
+    /// symbols go.
+    private static func isCompleteSymbolFile(at url: URL, withUUID uuid: UUID) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        let headerSize = MemoryLayout<DyldCacheHeader.Layout>.size
+        guard let headerBytes = try? file.read(upToCount: headerSize), headerBytes.count == headerSize,
+              let fileSize = try? file.seekToEnd()
+        else { return false }
+        let header = headerBytes.withUnsafeBytes { $0.loadUnaligned(as: DyldCacheHeader.Layout.self) }
+        guard headerBytes.starts(with: "dyld_".utf8), UUID(uuid: header.uuid) == uuid else { return false }
+
+        func holds(offset: UInt64, count: UInt64, elementSize: Int) -> Bool {
+            guard case (let size, false) = count.multipliedReportingOverflow(by: UInt64(elementSize)),
+                  case (let end, false) = offset.addingReportingOverflow(size)
+            else { return false }
+            return end <= fileSize
+        }
+        return holds(offset: UInt64(header.mappingOffset), count: UInt64(header.mappingCount), elementSize: MemoryLayout<DyldCacheMappingInfo.Layout>.size)
+            && holds(offset: UInt64(header.mappingWithSlideOffset), count: UInt64(header.mappingWithSlideCount), elementSize: MemoryLayout<DyldCacheMappingAndSlideInfo.Layout>.size)
+            && holds(offset: header.localSymbolsOffset, count: 1, elementSize: MemoryLayout<DyldCacheLocalSymbolsInfo.Layout>.size)
     }
 }
 
-extension UUID {
-    fileprivate static let zero = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+extension DyldCacheHeader {
+    /// The UUID of the symbols file this main header names; `nil` for a cache
+    /// older than those files, or one that has none (macOS, the simulators).
+    fileprivate var namedSymbolFileUUID: UUID? {
+        guard hasProperty(\.symbolFileUUID) else { return nil }
+        let isZero = withUnsafeBytes(of: layout.symbolFileUUID) { $0.allSatisfy { $0 == 0 } }
+        return isZero ? nil : symbolFileUUID
+    }
 }

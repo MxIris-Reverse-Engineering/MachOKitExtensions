@@ -126,7 +126,7 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
             // entry and copied into the table's private buffer, and a symbol
             // value is converted to the offset the index files it under.
             let symbolValueOffsetConverter = SymbolValueOffsetConverter(for: machO)
-            func collectCopiedSymbol(named nameC: UnsafePointer<CChar>, rawOffset: Int, isDebuggingEntry: Bool, isLocal: Bool) {
+            func collectCopiedSymbol(named nameC: UnsafePointer<CChar>, name: @autoclosure () -> String, rawOffset: Int, isDebuggingEntry: Bool, isLocal: Bool) {
                 guard let table = routing.table(forSymbolNamed: nameC, language: classifier.language(ofSymbolNameBytes: nameC)) else { return }
                 let canonicalOffset = symbolValueOffsetConverter.offset(forSymbolValue: rawOffset)
                 guard routing.offsetIndexing(in: table).keepsRows else {
@@ -134,7 +134,7 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
                     return
                 }
                 accumulators[table, default: makeAccumulator(for: table)].collectSymbol(
-                    named: String(cString: nameC),
+                    named: name(),
                     rawOffset: rawOffset,
                     canonicalOffset: canonicalOffset,
                     isDebuggingEntry: isDebuggingEntry,
@@ -142,19 +142,20 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
                 )
             }
             for symbol in machO.symbols where !symbol.nlist.isExternal && !symbol.nlist.isIndirect {
-                symbol.name.withCString { nameC in
+                let name = symbol.name
+                name.withCString { nameC in
                     guard !isRedactedSymbolName(nameC) else {
                         collectUnnamedSymbol(canonicalOffset: symbolValueOffsetConverter.offset(forSymbolValue: symbol.offset))
                         return
                     }
-                    collectCopiedSymbol(named: nameC, rawOffset: symbol.offset, isDebuggingEntry: symbol.nlist.isDebuggingEntry, isLocal: symbol.nlist.isLocal)
+                    collectCopiedSymbol(named: nameC, name: name, rawOffset: symbol.offset, isDebuggingEntry: symbol.nlist.isDebuggingEntry, isLocal: symbol.nlist.isLocal)
                 }
             }
             if let unmappedLocalSymbols = machO.asMachOFile?.unmappedLocalSymbols {
                 for position in unmappedLocalSymbols.indices {
                     guard let nameC = unmappedLocalSymbols.name(ofSymbolAt: position) else { continue }
                     let address = unmappedLocalSymbols.entry(at: position).n_value
-                    collectCopiedSymbol(named: nameC, rawOffset: Int(bitPattern: UInt(address)), isDebuggingEntry: false, isLocal: true)
+                    collectCopiedSymbol(named: nameC, name: String(cString: nameC), rawOffset: Int(bitPattern: UInt(address)), isDebuggingEntry: false, isLocal: true)
                 }
             }
         }
