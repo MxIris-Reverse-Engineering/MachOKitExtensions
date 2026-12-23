@@ -1,4 +1,4 @@
-# Draft - 读出真机 dyld shared cache 的本地符号名（跨仓：MachOKit、MachOKitExtensions、swift-disassembler、MachOSwiftSection、RuntimeViewer）
+# 0011 - 读出真机 dyld shared cache 的本地符号名（跨仓：MachOKit、MachOKitExtensions、swift-disassembler、MachOSwiftSection、RuntimeViewer）
 
 - **状态**: In Progress
 - **作者**: JH
@@ -446,3 +446,4 @@ C1. **检查点：两个命令行工具对同一个地址说同一个名字** �
 | 2026-12-22 | 同一地址上有名字的符号优先于被抹名的 | iOS 26.0 的 GroupActivities 把一个导出函数先列成 `<redacted>`、又列了一次真名 |
 | 2026-12-22 | 不经 MachOKit 解析条目与名字 | 它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版 |
 | 2026-12-23 | 实现完成，待用户看过后收尾 | 不另写使用指南：用法一句话，已写进各仓 README、插件 skill 与 Wiki；没有新术语 |
+| 2026-12-23 | 本库部分落地，编号 0011 | 随 MachOKitExtensions 3.11.0 发布；swift-disassembler 的部分改用 3.11.0。MachOSwiftSection、RuntimeViewer 的部分还在各自的功能分支上，等用户看过界面再落地，所以状态仍是 In Progress |

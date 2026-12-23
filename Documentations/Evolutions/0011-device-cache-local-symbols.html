@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Draft - 读出真机 dyld shared cache 的本地符号名</title>
+<title>0011 - 读出真机 dyld shared cache 的本地符号名</title>
 <style id="proposal-page-style">
 /* Evolution proposal page, shared style (style A, "Apple documentation").
    The source is ProposalPage.css next to the proposals. Pages do not link it: Quick Look
@@ -177,14 +177,14 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <div class="page">
 
 <header class="doc-header">
-  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">Draft</span></p>
-  <h1><span class="proposal-number">Draft</span> 读出真机 dyld shared cache 的本地符号名</h1>
+  <p class="eyebrow"><span class="crumb">MachOKitExtensions</span><span class="crumb">Evolutions</span><span class="crumb">0011</span></p>
+  <h1><span class="proposal-number">0011</span> 读出真机 dyld shared cache 的本地符号名</h1>
   <dl class="meta">
     <div><dt>状态</dt><dd><span class="status status-in-progress">In Progress</span></dd></div>
     <div><dt>最后更新</dt><dd>2026-12-23</dd></div>
     <div><dt>项目类型</dt><dd>库</dd></div>
     <div><dt>涉及仓库</dt><dd>MachOKit、MachOKitExtensions、swift-disassembler、MachOSwiftSection、RuntimeViewer</dd></div>
-    <div><dt>原文</dt><dd><code>draft-device-cache-local-symbols.md</code></dd></div>
+    <div><dt>原文</dt><dd><code>0011-device-cache-local-symbols.md</code></dd></div>
   </dl>
 </header>
 
@@ -742,7 +742,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
 <section id="log">
   <h2>决策日志</h2>
   <details>
-    <summary>15 条，最近一条：实现完成，待用户看过后收尾</summary>
+    <summary>16 条，最近一条：本库部分落地，编号 0011</summary>
     <div class="details-body">
   <div class="table-wrap">
   <table>
@@ -763,6 +763,7 @@ details[open] > summary { border-bottom: 1px solid var(--separator); }
       <tr><td class="numeric">2026-12-22</td><td>同一地址上有名字的符号优先于被抹名的</td><td>iOS 26.0 的 GroupActivities 把一个导出函数先列成 <code>&lt;redacted&gt;</code>、又列了一次真名</td></tr>
       <tr><td class="numeric">2026-12-22</td><td>不经 MachOKit 解析条目与名字</td><td>它遇到坏数据会 trap、读名字不查越界；自己解析后也不再依赖 MachOKit 发新版</td></tr>
       <tr><td class="numeric">2026-12-23</td><td>实现完成，待用户看过后收尾</td><td>不另写使用指南：用法一句话，已写进各仓 README、插件 skill 与 Wiki；没有新术语</td></tr>
+      <tr><td class="numeric">2026-12-23</td><td>本库部分落地，编号 0011</td><td>随 MachOKitExtensions 3.11.0 发布；swift-disassembler 的部分改用 3.11.0。MachOSwiftSection、RuntimeViewer 的部分还在各自的功能分支上，等用户看过界面再落地，所以状态仍是 In Progress</td></tr>
     </tbody>
   </table>
   </div>
