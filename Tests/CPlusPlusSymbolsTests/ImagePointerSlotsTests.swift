@@ -15,7 +15,7 @@ final class ImagePointerSlotsTests: ClassIndexFixtureTests {
     /// `__AUTH_CONST` — as offsets the indexes use. The other data sections
     /// may change after loading, so the process need not hold what the file
     /// does.
-    private static func constantDataRanges(of file: MachOFile) -> [Range<Int>] {
+    private nonisolated static func constantDataRanges(of file: MachOFile) -> [Range<Int>] {
         let sharedRegionStart = file.cache.map { Int($0.mainCacheHeader.sharedRegionStart) }
         return file.sections.filter { $0.segmentName == "__DATA_CONST" || $0.segmentName == "__AUTH_CONST" }.map { section in
             let start = sharedRegionStart.map { section.address - $0 } ?? section.offset
