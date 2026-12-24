@@ -64,59 +64,102 @@ final class ImagePointerSlotsTests: ClassIndexFixtureTests {
         #expect(mismatches.isEmpty, "\(mismatches.count) of \(comparedCount) differ: \(mismatches.prefix(5))")
     }
 
+    /// JavaScriptCore's constant data in this Mac's dyld shared cache file and
+    /// in this process, slot by slot.
+    ///
+    /// A cache file does not say which of its words are pointers, and reads
+    /// every other as one too. dyld does: it writes each pointer anew when it
+    /// loads the cache — the file keeps it as an offset — and leaves the rest
+    /// as they are. So a slot is a pointer when the process holds another word
+    /// there than the file. What the word points to does not tell: two small
+    /// integers side by side, 2 and 3, make 0x300000002, which on some boots is
+    /// an address of an image.
+    private struct CacheSlotComparison {
+        /// The slots dyld wrote, by their offset in the cache.
+        var comparedOffsets: [Int] = []
+        var mismatches: [Int: String] = [:]
+        /// The slots the file reads as a pointer and dyld left alone, with the
+        /// word they hold.
+        var integers: [Int: UInt64] = [:]
+
+        /// `alter` changes what the file is taken to say of a slot.
+        init(altering alter: (Int, ImagePointerSlots.Content) -> ImagePointerSlots.Content = { $1 }) throws {
+            let path = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore"
+            let hostCache = try #require(FullDyldCache.cachedHost)
+            let file = try #require(hostCache.machOFile(by: .path(path)))
+            try #require(dlopen(path, RTLD_NOW) != nil)
+            let image = try #require(MachOImage(name: "JavaScriptCore"))
+            let sharedRegionStart = UInt64(hostCache.mainCacheHeader.sharedRegionStart)
+            let unslidTextAddress = UInt64(try #require(file.segments.first { $0.segmentName == "__TEXT" }).virtualMemoryAddress)
+            let slide = UInt64(UInt(bitPattern: image.ptr)) &- unslidTextAddress
+            // A cache offset is the unslid address minus the shared region's
+            // start; a process offset is from the header.
+            let processOffsetDelta = Int(unslidTextAddress - sharedRegionStart)
+
+            let processSlots = ImagePointerSlots(image: .process(image))
+            let fileSlots = ImagePointerSlots(image: .file(file))
+            let constantRanges = ImagePointerSlotsTests.constantDataRanges(of: file)
+            fileSlots.forEachDataSlot { offset, decodedContent in
+                guard constantRanges.contains(where: { $0.contains(offset) }),
+                      let storedWord = fileSlots.word(atOffset: offset),
+                      let processWord = processSlots.word(atOffset: offset - processOffsetDelta)
+                else { return }
+                guard storedWord != processWord else {
+                    integers[offset] = UInt64(bitPattern: processWord)
+                    return
+                }
+                comparedOffsets.append(offset)
+                let content = alter(offset, decodedContent)
+                let processContent = processSlots.content(atOffset: offset - processOffsetDelta)
+                let isSame = switch (content, processContent) {
+                case (.internalPointer(let target, _), .internalPointer(let processTarget, _)?): processTarget == target - processOffsetDelta
+                case (.externalAddress(let address), .externalAddress(let processAddress)?): processAddress == address &+ slide
+                default: false
+                }
+                if !isSame { mismatches[offset] = "\(offset): cache \(content), process \(String(describing: processContent))" }
+            }
+        }
+    }
+
     /// The same for JavaScriptCore read out of this Mac's dyld shared cache:
     /// the cache's unslid pointers, moved by the slide, are the process's.
     @Test func cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore() throws {
-        let path = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore"
-        let hostCache = try #require(FullDyldCache.cachedHost)
-        let file = try #require(hostCache.machOFile(by: .path(path)))
-        try #require(dlopen(path, RTLD_NOW) != nil)
-        let image = try #require(MachOImage(name: "JavaScriptCore"))
-        let sharedRegionStart = UInt64(hostCache.mainCacheHeader.sharedRegionStart)
-        let unslidTextAddress = UInt64(try #require(file.segments.first { $0.segmentName == "__TEXT" }).virtualMemoryAddress)
-        let headerAddress = UInt64(UInt(bitPattern: image.ptr))
-        let slide = headerAddress &- unslidTextAddress
-        // A cache offset is the unslid address minus the shared region's
-        // start; a process offset is from the header.
-        let processOffsetDelta = Int(unslidTextAddress - sharedRegionStart)
+        let comparison = try CacheSlotComparison()
+        #expect(comparison.comparedOffsets.count > 30_000)
+        #expect(comparison.mismatches.isEmpty, "\(comparison.mismatches.count) of \(comparison.comparedOffsets.count) differ: \(comparison.mismatches.values.sorted().prefix(5))")
+    }
 
-        let processSlots = ImagePointerSlots(image: .process(image))
-        let fileSlots = ImagePointerSlots(image: .file(file))
-        let constantRanges = Self.constantDataRanges(of: file)
-        var comparedCount = 0
-        var mismatches: [String] = []
-        fileSlots.forEachDataSlot { offset, content in
-            guard constantRanges.contains(where: { $0.contains(offset) }) else { return }
-            // Only the words that are pointers in this process: a cache file
-            // cannot tell every other word from a pointer.
-            let processContent = processSlots.content(atOffset: offset - processOffsetDelta)
-            switch processContent {
-            case .internalPointer?:
-                break
-            case .externalAddress(let address)?:
-                var information = Dl_info()
-                guard let pointer = UnsafeRawPointer(bitPattern: UInt(address)), dladdr(pointer, &information) != 0 else { return }
-            default:
-                return
-            }
-            comparedCount += 1
+    /// The comparison sees one pointer among them read wrong, into the image
+    /// or out of it, by as little as a slot.
+    @Test func aCacheSlotReadWrongIsFound() throws {
+        var alteredOffsets: [Int] = []
+        var hasAlteredAnInternalPointer = false
+        var hasAlteredAnExternalOne = false
+        let comparison = try CacheSlotComparison { offset, content in
             switch content {
-            case .internalPointer(let target, _):
-                guard case .internalPointer(let processTarget, _)? = processContent, processTarget == target - processOffsetDelta else {
-                    mismatches.append("\(offset): cache \(content), process \(String(describing: processContent))")
-                    return
-                }
-            case .externalAddress(let address):
-                guard case .externalAddress(let processAddress)? = processContent, processAddress == address &+ slide else {
-                    mismatches.append("\(offset): cache \(content), process \(String(describing: processContent))")
-                    return
-                }
-            case .boundSymbol:
-                mismatches.append("\(offset): a cache file holds a bind")
+            case .internalPointer(let target, let topByte) where !hasAlteredAnInternalPointer:
+                hasAlteredAnInternalPointer = true
+                alteredOffsets.append(offset)
+                return .internalPointer(offset: target + 8, topByte: topByte)
+            case .externalAddress(let address) where !hasAlteredAnExternalOne:
+                hasAlteredAnExternalOne = true
+                alteredOffsets.append(offset)
+                return .externalAddress(address + 8)
+            default:
+                return content
             }
         }
-        #expect(comparedCount > 1000)
-        #expect(mismatches.isEmpty, "\(mismatches.count) of \(comparedCount) differ: \(mismatches.prefix(5))")
+        #expect(alteredOffsets.count == 2)
+        #expect(comparison.mismatches.keys.sorted() == alteredOffsets.sorted())
+    }
+
+    /// The pairs of small integers JavaScriptCore keeps in its tables are not
+    /// compared, wherever the cache lies in this process.
+    @Test func integersSideBySideAreNoPointers() throws {
+        let comparison = try CacheSlotComparison()
+        let pairs = comparison.integers.filter { $0.value == 0x3_0000_0002 }
+        #expect(!pairs.isEmpty, "none among \(comparison.integers.count) words dyld left alone")
+        #expect(Set(pairs.keys).isDisjoint(with: comparison.comparedOffsets))
     }
 
     /// `std::exception` of libc++abi, read out of this Mac's dyld shared
