@@ -34,7 +34,7 @@
 `MachOAddressResolutionTests`（只在带 dyld shared cache 的 arm64 进程里跑，拿进程里 dyld 已经 rebase、bind 过的内容当标准答案）：
 
 - `stubChainCarriesTheSelectorRegisterConstantOfACacheSharedSelectorStub`：AppKit 文件里经 cache 共用 selector 桩的调用，`x1` 的常量在文件里读出的 selector，与进程内存里同一地址（加上 cache 的 slide）上的字符串一致（核对 50 处）。搬来之前它对照的是 MachOSwiftSection 分析器在同一条指令上认出的发送。
-- `stubChainRecordsEveryStubIslandHop`：iOS 26.3.1 设备 cache 的 SwiftUI，经 stub island 的调用一百条以上，每一跳都从上一跳的终点开始，链停在不是跳板、落在某个镜像里的地址上。卷上没有这个 cache 时跳过。
+- `stubChainRecordsEveryStubIslandHop`：iOS 26.3 设备 cache 的 SwiftUI，经 stub island 的调用一百条以上，每一跳都从上一跳的终点开始，链停在不是跳板、落在某个镜像里的地址上。卷上没有这个 cache 时跳过。
 - `FarJumpTrampolineTests`：远跳往高、往低各一条，指令取自 iOS 27.0 设备 cache；十三种只是长得像的代码都不认；`stubChainFollowsAFarJumpToTheFunction` 从归档的 iOS 27.0 cache 里读 AudioToolbox 的一处，一跳落进 libc++abi，卷上没有时跳过。
 - `slotResolverMatchesTheProcessForEveryGlobalOffsetTableSlotOfAppKit`：AppKit 的每个 GOT 与 auth GOT 槽，文件里解出的目标等于进程里的指针去掉签名（`InProcessContext.addressMask`）、减去 slide；其中有指向 AppKit 自己的（类对象）。
 - `cacheImageLocatorFindsTheImageAnAddressLiesIn`：AppKit 与 libobjc 的 `__TEXT` 里的地址找回各自的镜像。

@@ -74,15 +74,15 @@ struct MachOAddressResolutionTests {
         #expect(compared >= 50, "only \(compared) calls through cache-shared selector stubs in AppKit")
     }
 
-    /// iOS 26.3.1, arm64e: a device cache, too large for a `bl` to reach
+    /// iOS 26.3, arm64e: a device cache, too large for a `bl` to reach
     /// across its subcaches, so a cross-image call goes through stub islands
     /// the cache builder places between the images.
-    private static let archivedIOSCache = DyldSharedCachePath.iOS("26.3.1")
+    private static let archivedIOSCache = DyldSharedCachePath.iOS("26.3")
 
     /// Each hop of a chain through stub islands starts where the one before
     /// it ended, and the chain ends at an address that is no trampoline,
     /// inside an image of the cache.
-    @Test(.enabled(if: FileManager.default.fileExists(atPath: archivedIOSCache.path), "needs the archived iOS 26.3.1 device cache"))
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: archivedIOSCache.path), "needs the archived iOS 26.3 device cache"))
     func stubChainRecordsEveryStubIslandHop() throws {
         let cache = try DyldCache(path: Self.archivedIOSCache)
         let swiftUI = try #require(cache.machOFile(by: .name("SwiftUI")), "the archived cache has no SwiftUI")
