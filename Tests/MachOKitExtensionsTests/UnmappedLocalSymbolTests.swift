@@ -152,7 +152,7 @@ struct UnmappedLocalSymbolTests {
             bytes.replaceSubrange(0 ..< 15, with: "dyld_v1  arm64e".utf8)
             write(UInt32(0x228), at: 0x10)
             write(localSymbolsOffset, at: 0x48)
-            write(UInt64(0x100), at: 0x50)
+            write(UInt64(0x58), at: 0x50)
             write(cacheIdentifier.uuid, at: 0x58)
             for field in [symbolTableOffset, symbolCount, stringTableOffset, 16, entriesOffset, entryCount] { append(field) }
             for (nameIndex, address) in [(UInt32(1), UInt64(0x1000)), (.max, 0x2000)] {

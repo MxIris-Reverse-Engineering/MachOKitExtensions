@@ -184,7 +184,10 @@ let package = Package(
                 // segment-fileoff chained fixups. 0.55.105 adds the
                 // `(__TEXT, __chain_fixups)` section fallback and generalizes
                 // `highHalfCanonicalMask` for arbitrary high-half bit widths.
-                from: "0.55.105"
+                // 0.55.108 throws where opening a cache whose files were cut
+                // off trapped, and resolves the pointers of the caches of
+                // iOS 13 and before.
+                from: "0.55.108"
             )
         ),
         .package(
