@@ -50,6 +50,16 @@ struct FarJumpTrampolineTests {
         // A number is neither a place to jump to nor one to load from.
         ("a jump to a number", [0xD281_0950, 0xD61F_0200, 0xD503_201F, 0xD503_201F]),
         ("a load from a number", [0xD281_0950, 0xF940_0210, 0xD61F_0200, 0xD503_201F]),
+        // A function that sets an argument, x1, on its way to another: whoever
+        // followed it as a stub would lose the argument.
+        // mov x1, #0 / adrp x2 / ldr x2, [x2, #8] / br x2
+        ("an argument is set before a slot is loaded", [0xD280_0001, 0x9000_0002, 0xF940_0442, 0xD61F_0040]),
+        // adrp x2 / mov x1, #0 / ldr x2, [x2, #8] / br x2
+        ("an argument is set between a slot's page and its load", [0x9000_0002, 0xD280_0001, 0xF940_0442, 0xD61F_0040]),
+        // mov x1, #0 / nop / ldr x2, slot / br x2
+        ("an argument is set before a slot is loaded by its label", [0xD280_0001, 0xD503_201F, 0x5800_0102, 0xD61F_0040]),
+        // mov x1, #0 / adrp x16 / add x16, x16, #8 / br x16
+        ("an argument is set before an island's jump", [0xD280_0001, 0x9000_0010, 0x9100_2210, 0xD61F_0200]),
     ] as [(String, [UInt32])])
     func isNone(_ description: String, words: [UInt32]) {
         #expect(ARM64Trampoline(words: words, at: 0x1_B812_7720) == nil, "\(description)")
