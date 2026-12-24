@@ -295,7 +295,7 @@ R2、R6 为 0。
 - **没修的**：
   - 待确认的第 10、11 条：造不出会变红的测试，按规矩不改，仍是待确认。
   - 同类实例里还剩几处没改：`BaseClassLocator` 对依赖镜像段的 `Int` 取值器、`ImagePointerSlots.imageAddressRanges`（cache 与进程内镜像）、`DyldCacheSubCacheTable.swift:132`、`MachOCached+ChainedFixups.swift:43,57,68`、`RelativePointerProtocol.swift:23`、`ReferenceScanner.swift:549`、`AddressPlace.swift:157`。它们都没复核过，留给下一轮。
-- **验证**：在 JHs-Mac-Studio-Ultra（macOS 27.2）上跑本包全量测试，只有 `ImagePointerSlotsTests.cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 失败：JavaScriptCore 有 4 个数据槽在运行时被改写过，未改动的 `main` 上同样失败，与这批修复无关。MachOSwiftSection（本地兄弟依赖，链着本包修好的 `main`）跑了交叉引用、ObjC 代码引用、C++ 与 Swift 符号相关的套件，以及用到改写副本的套件，全部通过；`SwiftSymbolsTests` 与 `StandaloneImageTests` 要 `SymbolTestsCore` fixture，在新 worktree 里要原地编译（`QUEUED_BUILD_NO_SLOT=1`）才找得到它。
+- **验证**：在 JHs-Mac-Studio-Ultra（macOS 27.2）上跑本包全量测试，只有 `ImagePointerSlotsTests.cacheSlotsMatchTheProcessForEveryDataPointerOfJavaScriptCore` 失败：JavaScriptCore 有 4 个数据槽在运行时被改写过，未改动的 `main` 上同样失败，与这批修复无关。（2026-12-24 更正：不是运行时改写。测试把两个挨着的小整数拼成的字当成了指针，撞不撞得上看每次开机的地址。12 月 24 日失败的 23 处逐一核过，都是高半边为 3、低半边为 1 到 4 的字，例如 `0x300000002`；这里的 4 处没有留下地址，按同一原因推断，没有重核。测试已改成只比 dyld 改写过的槽，不再失败。）MachOSwiftSection（本地兄弟依赖，链着本包修好的 `main`）跑了交叉引用、ObjC 代码引用、C++ 与 Swift 符号相关的套件，以及用到改写副本的套件，全部通过；`SwiftSymbolsTests` 与 `StandaloneImageTests` 要 `SymbolTestsCore` fixture，在新 worktree 里要原地编译（`QUEUED_BUILD_NO_SLOT=1`）才找得到它。
 
 ## 下一轮
 

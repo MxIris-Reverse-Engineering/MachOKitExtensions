@@ -86,7 +86,7 @@
 
 ## 测试
 
-- `ImagePointerSlotsTests`：夹具镜像的文件与进程逐槽一致（rebase 指向同一偏移，bind 的符号就是 dyld 绑定的那个）；JavaScriptCore 的 cache 文件与进程逐槽一致（cache 地址加 slide 等于进程地址）；只比 `__DATA_CONST` 与 `__AUTH_CONST`，其余数据段加载后可能被改写。
+- `ImagePointerSlotsTests`：夹具镜像的文件与进程逐槽一致（rebase 指向同一偏移，bind 的符号就是 dyld 绑定的那个）；JavaScriptCore 的 cache 文件与进程逐槽一致（cache 地址加 slide 等于进程地址）；只比 `__DATA_CONST` 与 `__AUTH_CONST`，其余数据段加载后可能被改写。cache 里只比 dyld 改写过的槽，也就是进程里的字与文件里存的不同的：文件不说哪个字是指针，而两个挨着的小整数拼起来也像地址。把读出的指针改错一个槽，比较一定发现（`aCacheSlotReadWrongIsFound`）。
 - `CPlusPlusClassIndexStoreTests`：夹具的 `hierarchy` 命名空间覆盖单继承、多重继承与 thunk、纯虚、deleted、`std::exception` 子类、hidden 内联类、匿名命名空间；`fixture` 里原有的虚继承类覆盖 construction vtable。每个测试对进程内镜像与测试包文件各跑一遍。
 - `CPlusPlusVirtualFunctionNamingTests`：补名规则用编造的类测；跨镜像补名用测试运行时现编的两个 dylib（`Base` 导出类，`Derived` 经 `@rpath` 链接它、hidden 覆盖被 `strip -x` 剥掉名字；另一份用 `-Wl,-no_fixup_chains` 链接，走旧式 opcode）。照 `FixupResolutionMemoTests` 的先例在运行时编，不往仓库放二进制。
 - `CPlusPlusClassIndexCensusTests`：见下节。
