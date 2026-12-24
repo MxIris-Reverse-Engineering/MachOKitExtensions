@@ -6,8 +6,8 @@ import MachOReading
 /// Reads the trampolines a call passes through on its way to a function,
 /// from a Mach-O file: an image's own stubs (`adrp` / `ldr` / `br`, or ld64's
 /// `nop` / `ldr x16, <slot>` / `br x16`), the four-instruction GOT stubs and
-/// the stub islands a shared cache keeps between images, and macOS / iOS
-/// 27's cache-shared selector stubs. The shapes are `ARM64Trampoline`'s; this
+/// the stub islands and far jumps a shared cache keeps between images, and
+/// macOS / iOS 27's cache-shared selector stubs. The shapes are `ARM64Trampoline`'s; this
 /// reads the bytes and walks the chain.
 ///
 /// Shared by the accessor-thunk reader and the cross-reference analysis
@@ -17,7 +17,7 @@ import MachOReading
     @_spi(Internals) public enum Hop: Hashable, Sendable {
         /// A stub that loads its target from the slot at this unslid address.
         case slotLoad(trampolineAddress: UInt64, slotAddress: UInt64)
-        /// A stub island that computes its target outright.
+        /// A stub island, or a far jump, that computes its target outright.
         case island(trampolineAddress: UInt64, target: UInt64)
         /// A stub that puts a constant in a register before it branches on —
         /// a cache-shared selector stub's `x1`, the selector string.

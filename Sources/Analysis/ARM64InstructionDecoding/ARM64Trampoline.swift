@@ -1,7 +1,7 @@
 /// Code the linker or the dyld cache builder put between a call and its
 /// callee, recognized by its shape.
 ///
-/// Three shapes exist:
+/// Four shapes exist:
 ///
 /// - **A stub that loads its target from a GOT slot.** A standalone binary's
 ///   `__stubs` entry is `adrp x16, page` / `ldr x16, [x16, #offset]` /
@@ -14,6 +14,10 @@
 ///   nothing: `adrp x16, page` / `add x16, x16, #offset` / `br x16`. The cache
 ///   builder places these between images when a `bl` cannot reach across the
 ///   cache's subcaches; islands may chain.
+/// - **A far jump**, an island whose target lies more than the 4 GB away an
+///   `adrp` reaches (device caches of iOS 27): `adr x16, near` /
+///   `mov x17, #distance` / `add x16, x16, x17, lsl #21` / `br x16`, with
+///   `sub` toward a lower address. The distance counts units of 2 MB.
 /// - **An Objective-C selector stub shared by the whole cache** (macOS 27,
 ///   iOS 27): `adrp x1, page` / `add x1, x1, #offset` / `b <objc_msgSend>`.
 ///   `x1` receives the selector string itself, so the stub names the message.
@@ -56,7 +60,11 @@
         // when the very next instruction jumps through what it loaded: a
         // function that starts by loading a global — a Swift field offset —
         // begins the same way and then uses the value.
+        //
+        // A far jump's distance is kept apart from the addresses: a number is
+        // neither a place to jump to nor one to load from.
         var registerValues: [Int: UInt64] = [:]
+        var distances: [Int: UInt64] = [:]
         var loadedSlot: (register: Int, slotAddress: UInt64)?
         for (index, word) in instructions.enumerated() {
             let instructionAddress = address &+ UInt64(index * 4)
@@ -67,9 +75,11 @@
             }
             if let materialization = ARM64InstructionWord.addressMaterialization(word, at: instructionAddress) {
                 registerValues[materialization.destination] = materialization.address
+                distances[materialization.destination] = nil
             } else if let arithmetic = ARM64InstructionWord.addImmediate(word) {
                 guard let source = registerValues[arithmetic.source] else { return nil }
                 registerValues[arithmetic.destination] = ARM64InstructionWord.adding(arithmetic.addend, to: source)
+                distances[arithmetic.destination] = nil
             } else if let load = ARM64InstructionWord.load(word) {
                 guard !load.writesBack, let base = registerValues[load.base] else { return nil }
                 loadedSlot = (load.destination, ARM64InstructionWord.adding(load.displacement, to: base))
@@ -79,11 +89,27 @@
                 guard let target = registerValues[branch.target] else { return nil }
                 self = .computed(target: target)
                 return
+            } else if let distance = ARM64InstructionWord.moveWide(word), !distance.keepsOtherBits {
+                registerValues[distance.destination] = nil
+                distances[distance.destination] = UInt64(distance.immediate) << UInt64(distance.shift)
+            } else if let arithmetic = Self.shiftedRegisterArithmetic(word) {
+                guard let source = registerValues[arithmetic.source], let distance = distances[arithmetic.distance] else { return nil }
+                let shiftedDistance = distance << arithmetic.shift
+                registerValues[arithmetic.destination] = arithmetic.subtracts ? source &- shiftedDistance : source &+ shiftedDistance
+                distances[arithmetic.destination] = nil
             } else if word != ARM64InstructionWord.noOperation {
                 return nil
             }
         }
         return nil
+    }
+
+    /// `add xd, xn, xm{, lsl #shift}` and `sub xd, xn, xm{, lsl #shift}` on
+    /// 64-bit registers.
+    private static func shiftedRegisterArithmetic(_ word: UInt32) -> (destination: Int, source: Int, distance: Int, shift: UInt64, subtracts: Bool)? {
+        let opcode = word & 0xFFE0_0000
+        guard opcode == 0x8B00_0000 || opcode == 0xCB00_0000 else { return nil }
+        return (Int(word & 0x1F), Int((word >> 5) & 0x1F), Int((word >> 16) & 0x1F), UInt64((word >> 10) & 0x3F), opcode == 0xCB00_0000)
     }
 
     /// Reads the trampoline at `pointer`, the location in memory of the

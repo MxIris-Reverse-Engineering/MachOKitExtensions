@@ -14,7 +14,7 @@
 | `ImageAddressSpace` | MachOSwiftSection 口径的 offset 与虚拟地址互换（含高半区 bit-63 符号值与 zerofill BSS 尾部）；段范围判断「在不在本镜像」；分离可执行代码区间 `executableRanges` / `isExecutableAddress(_:)`（覆盖 `__TEXT_EXEC`、`__TEXT_BOOT_EXEC`、`__KLD` 与无节可执行段）；符号表 `n_value`、导出表相对 mach header 偏移各自换成地址 |
 | `CacheImageLocator` | cache 里按地址找镜像（按 `imageInfos` 的加载地址二分），按路径懒打开并保留；镜像导出表里某个地址是哪个名字 |
 | `FilesetImageLocator` | `MH_FILESET`（如 macOS 11+ / iOS 16+ kernelcache）里按全部子镜像非 `__LINKEDIT` 段范围建二分索引，按虚拟地址或 bundle ID 懒打开并缓存子 `MachOFile`，并提供跨子镜像的 `isCode(_:)` 判断 |
-| `StubChainResolver` | 读一个地址上的跳板（GOT 桩、ld64 改写的桩、stub island、27 的 cache 共用 selector 桩），给出这一跳（`Hop`）；或者从一个地址起一路跟到终点，记下每一跳 |
+| `StubChainResolver` | 读一个地址上的跳板（GOT 桩、ld64 改写的桩、stub island、iOS 27 设备 cache 的远跳、27 的 cache 共用 selector 桩），给出这一跳（`Hop`）；或者从一个地址起一路跟到终点，记下每一跳 |
 | `SlotResolver` | 任意指针槽里装着谁：bind 给符号名，rebase 给未滑动的目标地址（fileset 子镜像相对外层 fileset `__TEXT` 基址换算，经单页 chained fixups 解析不展开全表）。GOT、auth GOT、ObjC 的各类引用槽、ivar 偏移变量共用，哪个节算哪种槽由调用方说 |
 
 ## 关键契约
@@ -35,6 +35,7 @@
 
 - `stubChainCarriesTheSelectorRegisterConstantOfACacheSharedSelectorStub`：AppKit 文件里经 cache 共用 selector 桩的调用，`x1` 的常量在文件里读出的 selector，与进程内存里同一地址（加上 cache 的 slide）上的字符串一致（核对 50 处）。搬来之前它对照的是 MachOSwiftSection 分析器在同一条指令上认出的发送。
 - `stubChainRecordsEveryStubIslandHop`：iOS 26.3.1 设备 cache 的 SwiftUI，经 stub island 的调用一百条以上，每一跳都从上一跳的终点开始，链停在不是跳板、落在某个镜像里的地址上。卷上没有这个 cache 时跳过。
+- `FarJumpTrampolineTests`：远跳往高、往低各一条，指令取自 iOS 27.0 设备 cache；十三种只是长得像的代码都不认；`stubChainFollowsAFarJumpToTheFunction` 从归档的 iOS 27.0 cache 里读 AudioToolbox 的一处，一跳落进 libc++abi，卷上没有时跳过。
 - `slotResolverMatchesTheProcessForEveryGlobalOffsetTableSlotOfAppKit`：AppKit 的每个 GOT 与 auth GOT 槽，文件里解出的目标等于进程里的指针去掉签名（`InProcessContext.addressMask`）、减去 slide；其中有指向 AppKit 自己的（类对象）。
 - `cacheImageLocatorFindsTheImageAnAddressLiesIn`：AppKit 与 libobjc 的 `__TEXT` 里的地址找回各自的镜像。
 
