@@ -58,7 +58,7 @@ package final class ObjCClassMethodIndex: @unchecked Sendable {
 
 `register(_:for:)` 是「覆盖安装」：`PropertyWrapperTypeCatalogStore` 与 `ObjCAncestorResolverStore` 用它让 indexer 按自己的搜索路径建好的对象顶掉早先某次查询建的默认对象。`contains(in:)` 对在途构建回答 `false`，这是注册表认领规则要的语义：一个 `prepare()` 看到「没有」然后去建，哪怕最后和别人共享了一次构建，也算它建的。
 
-**驱逐连正在建的条目一起拿掉**：最后一个持有者注销时认领记录随之删除，之后才写回的条目再没有人会驱逐，会留到进程结束（2026-12-26 代码库体检第 6 条，`EvictionDuringBuildTests`）。store 发现条目过时、准备重建时用 `removeFinishedEntry(for:where:)`：只拿掉建好的旧条目，不碰别的调用方正在建的新条目。
+**驱逐连正在建的条目一起拿掉**：最后一个持有者注销时认领记录随之删除，之后才写回的条目再没有人会驱逐，会留到进程结束（2026-12-26 代码库体检第 6 条，`EvictionDuringBuildTests`）。store 发现条目过时、准备重建时用 `removeFinishedEntry(for:where:)`：只拿掉建好的旧条目，不碰别的调用方正在建的新条目。剩下的情形：被驱逐的构建接着跑时，若再去建别的 store 的条目（C++ 类索引建到一半才用到符号索引），那一条是驱逐之后才开始的，照样写回、也没有认领者；宿主调 `evictImagesWithoutLiveOwners()` 能清掉。
 
 **重入**：构建闭包里再对同一个键调 `storage(in:)`，会等一个只有自己返回才 fulfill 的 promise，永远不回来。promise 记下构建线程，`resolve` 在进入等待分支前发现等的是自己线程在建的 promise，直接 `precondition` 崩溃并报出键。只能抓同线程：MachOSwiftSection 的 `SwiftSymbolIndexStore` 构建 demangle 索引时经 `StackSafeExecutor.withLargeStack` 跳到 8 MB 工作线程，在那上面再重入抓不到。退出测试 `reentrantBuildForTheSameKeyTrapsInsteadOfHanging` 钉住这条。
 
