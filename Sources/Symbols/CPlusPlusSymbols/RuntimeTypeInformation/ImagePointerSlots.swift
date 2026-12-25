@@ -439,8 +439,12 @@ final class ImagePointerSlots: @unchecked Sendable {
     }
 
     /// Every pointer of a standalone file by slot offset: walks the chained
-    /// fixups once, or reads the rebase and bind opcodes of a file that has
-    /// none.
+    /// fixups once, or reads the rebase and bind indexes of a file that has
+    /// none — the ones `MachOFile.resolveRebase(fileOffset:)` and
+    /// `resolveBind(fileOffset:)` answer from, which hold no more slots than
+    /// the file does. MachOKit's `rebases` and `bindingSymbols` spell every
+    /// repeat of the opcode streams out, whatever the count a binary gives:
+    /// 2^40 of them, a few bytes in the file, filled the memory.
     private static func fixupContents(of file: MachOFile, image: IndexedImage, offsetForAddress: (UInt64) -> Int?) -> [Int: Content] {
         var contentsByOffset: [Int: Content] = [:]
         // The load command's fields as they stand, not MachOKit's `Int`
@@ -475,31 +479,21 @@ final class ImagePointerSlots: @unchecked Sendable {
             }
             return contentsByOffset
         }
-        func slotAddress(segmentIndex: Int, segmentOffset: UInt) -> UInt64? {
-            guard segmentAddresses.indices.contains(segmentIndex),
-                  case (let address, false) = segmentAddresses[segmentIndex].addingReportingOverflow(UInt64(segmentOffset))
-            else { return nil }
-            return address
-        }
-        for rebase in file.rebases where rebase.type == .pointer {
-            guard let slot = slotAddress(segmentIndex: rebase.segmentIndex, segmentOffset: rebase.segmentOffset),
-                  let slotOffset = offsetForAddress(slot),
-                  let stored = try? file.readElement(offset: slotOffset) as UInt64 else {
-                continue
-            }
+        for (slotFileOffset, target) in file.dyldInfoRebaseTargetsByFileOffset {
+            // The index keeps the stored address less the preferred load
+            // address, top byte included.
+            let stored = target &+ textAddress
             let address = stored & addressBits
-            guard address != 0, let targetOffset = offsetForAddress(address) else { continue }
+            guard let slotOffset = Int(exactly: slotFileOffset), address != 0, let targetOffset = offsetForAddress(address) else { continue }
             contentsByOffset[slotOffset] = .internalPointer(offset: targetOffset, topByte: UInt8(truncatingIfNeeded: stored >> 56))
         }
-        for binding in file.bindingSymbols + file.weakBindingSymbols where binding.type == .pointer {
-            guard let address = slotAddress(segmentIndex: Int(binding.segmentIndex), segmentOffset: UInt(binding.segmentOffset)),
-                  let slotOffset = offsetForAddress(address) else {
-                continue
-            }
+        for (slotFileOffset, bind) in file.dyldInfoBindsByFileOffset {
+            guard let slotOffset = Int(exactly: slotFileOffset) else { continue }
             contentsByOffset[slotOffset] = .boundSymbol(
-                name: binding.symbolName,
-                addend: binding.addend,
-                installName: image.installName(forLibraryOrdinal: binding.libraryOrdinal)
+                name: bind.symbolName,
+                addend: bind.addend,
+                // A weak bind names no library; dyld looks in this image too.
+                installName: image.installName(forLibraryOrdinal: bind.libraryOrdinal ?? 0)
             )
         }
         return contentsByOffset
