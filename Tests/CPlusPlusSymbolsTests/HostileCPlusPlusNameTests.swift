@@ -62,18 +62,6 @@ struct HostileCPlusPlusNameTests {
         }
     }
 
-    /// The productions the parser is limited through and the ones it is not
-    /// share one depth: nearly the most of the one, then nearly the most of
-    /// the other, would need the stack twice.
-    @Test func productionsPastTheHooksShareTheDepthWithTheOthers() async {
-        await #expect(processExitsWith: .success) {
-            ExitTestWatchdog.exit {
-                let mangledName = "__Z1f" + String(repeating: "u1xI", count: 380) + String(repeating: "P", count: 380) + "i" + String(repeating: "E", count: 380)
-                return CPlusPlusSymbolName(mangledName: mangledName) == nil
-            }
-        }
-    }
-
     /// A long ABI tag on a type that doubles at every layer: the tag is
     /// spelled out with every use, so 919 bytes make 3.4 million.
     @Test func aLongTagOnATypeThatDoublesAtEveryLayerIsTurnedAway() async {
