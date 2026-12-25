@@ -124,21 +124,16 @@ extension MachOFile {
         return nil
     }
 
-    /// Whether the file holds every opcode stream its LC_DYLD_INFO(_ONLY)
-    /// command places in it. Asked before MachOKit reads one, which stops the
-    /// process on a stream that lies outside.
-    private var holdsDyldInfoStreams: Bool {
-        guard let info = loadCommands.info(of: LoadCommand.dyldInfo) ?? loadCommands.info(of: LoadCommand.dyldInfoOnly) else { return false }
-        let layout = info.layout
-        let fileSize = UInt64(fileBytes.count)
-        return [
-            (layout.rebase_off, layout.rebase_size),
-            (layout.bind_off, layout.bind_size),
-            (layout.weak_bind_off, layout.weak_bind_size),
-            (layout.lazy_bind_off, layout.lazy_bind_size),
-        ].allSatisfy { offset, size in
-            UInt64(headerStartOffset) + UInt64(offset) + UInt64(size) <= fileSize
-        }
+    /// The fields of the file's LC_DYLD_INFO(_ONLY) command.
+    private var dyldInfoLayout: dyld_info_command? {
+        (loadCommands.info(of: LoadCommand.dyldInfo) ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
+    }
+
+    /// Whether the file holds an opcode stream the LC_DYLD_INFO(_ONLY)
+    /// command places at `offset`. Asked before MachOKit reads the stream,
+    /// which stops the process on one that lies outside.
+    private func holdsDyldInfoStream(at offset: UInt32, size: UInt32) -> Bool {
+        UInt64(headerStartOffset) + UInt64(offset) + UInt64(size) <= UInt64(fileBytes.count)
     }
 
     // Built once per `MachOFile` instance and kept in its cache storage, so
@@ -167,7 +162,8 @@ extension MachOFile {
     // set, which is dyld's initial state; the 32-bit text rebases of i386
     // are not pointers. A 32-bit file is not indexed, as for binds.
     private func makeDyldInfoRebaseTargetsByFileOffset() -> [UInt64: UInt64] {
-        guard is64Bit, holdsDyldInfoStreams, let operations = rebaseOperations else { return [:] }
+        guard is64Bit, let layout = dyldInfoLayout, holdsDyldInfoStream(at: layout.rebase_off, size: layout.rebase_size),
+              let operations = rebaseOperations else { return [:] }
         // The load command's fields as they stand, not MachOKit's `Int`
         // accessors, which trap on a malformed binary's value of 2^63 or more.
         let segments = segments64
@@ -350,14 +346,14 @@ extension MachOFile {
     // the other two win a slot they share with it, which ld64 never writes:
     // a lazy slot holds a stub's import, which no other stream binds.
     private func makeDyldInfoBindsByFileOffset() -> [UInt64: DyldInfoBind] {
-        guard is64Bit, holdsDyldInfoStreams else { return [:] }
+        guard is64Bit, let layout = dyldInfoLayout else { return [:] }
         let segments = segments64
         let pointerSize = DyldInfoSlotWalker.pointerSize
         var bindsByFileOffset: [UInt64: DyldInfoBind] = [:]
         let streams: [(operations: BindOperations, stream: DyldInfoBindStream)] = [
-            lazyBindOperations.map { ($0, .lazy) },
-            bindOperations.map { ($0, .normal) },
-            weakBindOperations.map { ($0, .weak) },
+            holdsDyldInfoStream(at: layout.lazy_bind_off, size: layout.lazy_bind_size) ? lazyBindOperations.map { ($0, .lazy) } : nil,
+            holdsDyldInfoStream(at: layout.bind_off, size: layout.bind_size) ? bindOperations.map { ($0, .normal) } : nil,
+            holdsDyldInfoStream(at: layout.weak_bind_off, size: layout.weak_bind_size) ? weakBindOperations.map { ($0, .weak) } : nil,
         ].compactMap { $0 }
         for (operations, stream) in streams {
             let isWeak = stream == .weak

@@ -222,9 +222,9 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
             }
             accumulators[table, default: makeAccumulator(for: table)].collectExportedSymbol(
                 named: name,
-                // A fileset image's own number counts from a header inside
-                // the file, which no lookup asks by.
-                rawOffset: machO.asMachOFile?.isLoadedFromFileset == true ? canonicalOffset : exportedSymbol.offset,
+                // What the entry says counts from the header, which past
+                // zero-filled memory is another place in the file.
+                rawOffset: exportConverter == nil ? exportedSymbol.offset : canonicalOffset,
                 canonicalOffset: canonicalOffset
             )
         }

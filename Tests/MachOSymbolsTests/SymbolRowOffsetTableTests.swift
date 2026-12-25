@@ -82,7 +82,8 @@ private struct ReferenceRowsByOffset {
                 }
                 return exportOffset + (isFile ? machO.startOffset : 0)
             }
-            reference.collectExportedSymbol(named: exportedSymbol.name, rawOffset: exportedSymbol.offset, canonicalOffset: canonicalOffset)
+            let isFiledByItsAddress = machO.asMachOFile.map { $0.cache == nil } ?? false
+            reference.collectExportedSymbol(named: exportedSymbol.name, rawOffset: isFiledByItsAddress ? canonicalOffset : exportedSymbol.offset, canonicalOffset: canonicalOffset)
         }
         return reference.rowsByOffset
     }
