@@ -92,9 +92,10 @@ struct HostileCacheHeaderTests {
             write(value, at: try #require(MemoryLayout<dyld_cache_header>.offset(of: field)))
         }
         // The header ends where the mappings begin, which is how a reader
-        // tells which fields it has.
-        let mappingOffset: UInt32 = 0x400
-        let slideMappingOffset: UInt32 = 0x440
+        // tells which fields it has. This one ends before the CPU, which the
+        // magic then gives.
+        let mappingOffset: UInt32 = 0x228
+        let slideMappingOffset: UInt32 = 0x260
         let imagesOffset: UInt32 = 0x500
         let imagePathOffset: UInt32 = 0x600
         write("dyld_v1  arm64e", at: 0)

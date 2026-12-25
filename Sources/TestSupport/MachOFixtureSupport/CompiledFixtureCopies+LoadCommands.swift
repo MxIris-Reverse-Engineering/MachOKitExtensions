@@ -47,6 +47,7 @@ extension CompiledFixtureCopies {
     }
 
     /// Appends `trie` to the file and makes it its export trie.
+    /// `__LINKEDIT` grows to hold it: a trie outside is read as none.
     package static func replaceExportTrie(with trie: [UInt8], in bytes: inout Data) throws {
         // Where each command keeps the trie's file offset; its size follows.
         let offsetFieldByCommand: [UInt32: Int] = [0x8000_0033: 8, 0x22: 40, 0x8000_0022: 40]
@@ -56,6 +57,11 @@ extension CompiledFixtureCopies {
         write(UInt32(bytes.count), at: commandOffset + field, in: &bytes)
         write(UInt32(trie.count), at: commandOffset + field + 4, in: &bytes)
         bytes.append(contentsOf: trie)
+        let linkEditCommand = try segmentCommandOffset(named: "__LINKEDIT", in: bytes)
+        let linkEditFileOffset = bytes[linkEditCommand + 40 ..< linkEditCommand + 48].withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
+        let linkEditSize = UInt64(bytes.count) - linkEditFileOffset
+        write((linkEditSize + 0x3FFF) & ~0x3FFF, at: linkEditCommand + 32, in: &bytes)
+        write(linkEditSize, at: linkEditCommand + 48, in: &bytes)
     }
 
     /// An export trie of one symbol, whose node holds `terminal`: its flags
