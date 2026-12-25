@@ -22,8 +22,9 @@ struct HostileCPlusPlusNameTests {
     }
 
     /// Every production that can contain itself, nested as deep: some take
-    /// several times the stack a pointer does, and the last three recurse
-    /// past the hooks the parser is limited through.
+    /// several times the stack a pointer does, and the last ones recurse
+    /// through calls the parser makes on itself, past the hooks it is limited
+    /// through.
     @Test func everyProductionNestedDeeperThanTheParserCanFollowIsTurnedAway() async {
         await #expect(processExitsWith: .success) {
             ExitTestWatchdog.exit(within: 60) {
@@ -35,7 +36,7 @@ struct HostileCPlusPlusNameTests {
                     ("__Z1fIX", "il"), ("__Z1fIX", "sz"), ("__Z1fIX", "st"), ("__Z1fIX", "srN1AI"), ("__Z1fIX", "qu"), ("__Z1fIX", "fl"),
                     ("__Z1fI", "L_Z1gI"), ("__Z1fI", "XL_Z1gI"), ("__ZTV", "N1AI"), ("__ZTc", "h0_"), ("__ZT", "h0_T"), ("__ZGR", "N1AI"),
                     ("__Zcv", "P"), ("__Zcv", "cv"), ("__ZN1fUlTy", "P"), ("__ZNK", "UlvE_"),
-                    ("__Z1fI", "Tp"), ("__Z1fI", "TtTy"), ("__Z1f", "u1xI"),
+                    ("__Z1fI", "Tp"), ("__Z1fI", "TtTy"), ("__Z1f", "u1xI"), ("__ZW1M1f", "S_UlTn"),
                 ]
                 return nestings.allSatisfy { nesting in
                     CPlusPlusSymbolName(mangledName: nesting.prefix + String(repeating: nesting.repeated, count: 100_000)) == nil
@@ -61,9 +62,36 @@ struct HostileCPlusPlusNameTests {
         }
     }
 
-    /// Forty template arguments of four hundred pointers, each ending in a
-    /// reference to the next: no argument is too tall on its own, but
-    /// printing the first goes sixteen thousand levels down.
+    /// The productions the parser is limited through and the ones it is not
+    /// share one depth: nearly the most of the one, then nearly the most of
+    /// the other, would need the stack twice.
+    @Test func productionsPastTheHooksShareTheDepthWithTheOthers() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit {
+                let mangledName = "__Z1f" + String(repeating: "u1xI", count: 380) + String(repeating: "P", count: 380) + "i" + String(repeating: "E", count: 380)
+                return CPlusPlusSymbolName(mangledName: mangledName) == nil
+            }
+        }
+    }
+
+    /// A long ABI tag on a type that doubles at every layer: the tag is
+    /// spelled out with every use, so 919 bytes make 3.4 million.
+    @Test func aLongTagOnATypeThatDoublesAtEveryLayerIsTurnedAway() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit {
+                var mangledName = "__Z1f1aB800" + String(repeating: "x", count: 800)
+                for layerIndex in 0 ..< 11 {
+                    let previousType = HostileCPlusPlusNameTests.substitution(layerIndex * 2)
+                    mangledName += "PFv\(previousType)\(previousType)E"
+                }
+                return CPlusPlusSymbolName(mangledName: mangledName) == nil
+            }
+        }
+    }
+
+    /// Forty template arguments of three hundred pointers, each ending in a
+    /// reference to the next: the parser takes each, and none is too tall on
+    /// its own, but printing the first goes twelve thousand levels down.
     @Test func aChainOfForwardTemplateReferencesIsTurnedAway() async {
         await #expect(processExitsWith: .success) {
             ExitTestWatchdog.exit {
@@ -74,7 +102,7 @@ struct HostileCPlusPlusNameTests {
                 }
                 mangledName += "EI"
                 for argumentIndex in 0 ..< argumentCount - 1 {
-                    mangledName += String(repeating: "P", count: 400) + HostileCPlusPlusNameTests.substitution(argumentIndex + 1)
+                    mangledName += String(repeating: "P", count: 300) + HostileCPlusPlusNameTests.substitution(argumentIndex + 1)
                 }
                 mangledName += "iEv"
                 return CPlusPlusSymbolName(mangledName: mangledName) == nil

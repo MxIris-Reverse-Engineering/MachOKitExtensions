@@ -182,13 +182,19 @@ size_t maximumPrintedSize(size_t nameLength) {
     return allowance + nameLength * charactersPerNameByte;
 }
 
-/// What a node adds to `maximumPrintedSize` besides the text of a name.
+/// What a node adds to `maximumPrintedSize` besides the text it holds.
 constexpr size_t printedSizeOfNode = 8;
+
+/// How many times `maximumPrintedSize` the named types of a signature may add
+/// up to. Each is spelled out on its own when a scope tree is built, and a
+/// type inside another's template arguments is part of both texts.
+constexpr size_t referencedTypeSizeFactor = 4;
 
 /// The vendored parser, turned back at `maximumParseDepth`. Every production
 /// that can contain itself comes through one of these, which the parser calls
-/// through `getDerived()`. The two it calls directly are counted in the text
-/// before parsing (`mayNestPastTheParserHooks`).
+/// through `getDerived()`, but for the few it calls directly: those are
+/// counted in the text before parsing and taken off the depth
+/// (`countOfProductionsWithoutHook`).
 class DepthLimitedParser : public AbstractManglingParser<DepthLimitedParser, DefaultAllocator> {
     using Base = AbstractManglingParser<DepthLimitedParser, DefaultAllocator>;
 
@@ -209,6 +215,20 @@ class DepthLimitedParser : public AbstractManglingParser<DepthLimitedParser, Def
 
 public:
     using Base::Base;
+
+    /// Starts over on `name`, with `levelCount` levels of the depth taken.
+    void reset(std::string_view name, size_t levelCount) {
+        Base::reset(name.data(), name.data() + name.size());
+        depth = levelCount;
+    }
+
+    Node *parseUnnamedTypeName(NameState *state) {
+        return nested(1, [this, state] { return Base::parseUnnamedTypeName(state); });
+    }
+
+    Node *parseTemplateParamDecl(TemplateParamList *parameters) {
+        return nested(1, [this, parameters] { return Base::parseTemplateParamDecl(parameters); });
+    }
 
     Node *parseType() {
         return nested(1, [this] { return Base::parseType(); });
@@ -241,21 +261,30 @@ public:
 
 using Demangler = DepthLimitedParser;
 
-/// Whether `name` holds more of the two productions the parser enters without
-/// a hook to count at than it may nest: a template template parameter or a
-/// parameter pack declaring another parameter (`Tt`, `Tp`), and a vendor
-/// extended type with an argument (`u`, a length, a name, `I`).
-bool mayNestPastTheParserHooks(std::string_view name) {
+/// How often `name` may hold a production the parser enters without a hook to
+/// count at: a template template parameter or a parameter pack declaring
+/// another parameter (`Tt`, `Tp`), and a vendor extended type with an
+/// argument (`u`, a length, a name of that length, `I`). Identifiers spell
+/// the same letters now and then, which costs the name a level.
+size_t countOfProductionsWithoutHook(std::string_view name) {
     size_t productionCount = 0;
     for (size_t position = 0; position + 1 < name.size(); ++position) {
         const char next = name[position + 1];
-        const bool declaresTemplateParameter = name[position] == 'T' && (next == 't' || next == 'p');
-        const bool namesVendorType = name[position] == 'u' && next >= '0' && next <= '9';
-        if ((declaresTemplateParameter || namesVendorType) && ++productionCount > maximumParseDepth) {
-            return true;
+        if (name[position] == 'T' && (next == 't' || next == 'p')) {
+            ++productionCount;
+        } else if (name[position] == 'u' && std::isdigit(static_cast<unsigned char>(next))) {
+            size_t length = 0;
+            size_t nameStart = position + 1;
+            while (nameStart < name.size() && std::isdigit(static_cast<unsigned char>(name[nameStart])) && length < name.size()) {
+                length = length * 10 + static_cast<size_t>(name[nameStart] - '0');
+                ++nameStart;
+            }
+            if (length < name.size() - nameStart && name[nameStart + length] == 'I') {
+                ++productionCount;
+            }
         }
     }
-    return false;
+    return productionCount;
 }
 
 /// An output buffer that owns its memory and stops taking nodes once it has
@@ -303,10 +332,16 @@ private:
     bool exceeded = false;
 };
 
-std::string printedText(const Node *node) {
+/// Prints `node` into `text`; `false`, leaving `text` alone, for one longer
+/// than any name `canBeTakenApart` lets through.
+bool printText(const Node *node, std::string &text) {
     BoundedOutputBuffer buffer;
     node->print(buffer);
-    return buffer.text();
+    if (buffer.isExceeded()) {
+        return false;
+    }
+    text = buffer.text();
+    return true;
 }
 
 const Node *withoutAbiTags(const Node *node) {
@@ -392,6 +427,9 @@ struct ScopeComponent {
                 buffer += ")";
                 appendQualifiers(buffer, function->getCVQuals(), function->getRefQual());
             }
+            if (buffer.isExceeded()) {
+                return false;
+            }
             text = buffer.text();
             if (dropsStandardPrefix && text.compare(0, 5, "std::") == 0) {
                 text.erase(0, 5);
@@ -407,7 +445,7 @@ struct ScopeComponent {
             } else if (dropsStandardPrefix) {
                 text.assign(name->getBaseName());
             } else {
-                text = printedText(withoutAbiTags(name));
+                return printText(withoutAbiTags(name), text);
             }
             return true;
         });
@@ -499,9 +537,10 @@ public:
 
     /// The output was cut back to `newPosition`: a range past it is gone.
     void notifyDeletion(size_t, size_t newPosition) override {
-        records.erase(std::remove_if(records.begin(), records.end(), [newPosition](const Record &record) {
-            return record.end > newPosition;
-        }), records.end());
+        // Recorded as they end, so in ascending order of their ends.
+        while (!records.empty() && records.back().end > newPosition) {
+            records.pop_back();
+        }
     }
 
 private:
@@ -512,6 +551,13 @@ private:
 } // namespace
 
 struct CPlusPlusDemangler {
+    /// The measure of a subtree with every shared node counted wherever it is
+    /// used, which is how printing meets it.
+    struct TreeMeasure {
+        size_t height = 1;
+        size_t printedSize = 0;
+    };
+
     std::string input;
     Demangler parser{nullptr, nullptr};
 
@@ -534,6 +580,11 @@ struct CPlusPlusDemangler {
     /// The nodes the walks over this name's types may still visit
     /// (`forEachNamedType`).
     size_t remainingWalkSteps = 0;
+    /// What `canBeTakenApart` measured, and what the referenced types come to
+    /// by it.
+    std::unordered_map<const Node *, TreeMeasure> measureByNode;
+    size_t referencedTypeSize = 0;
+    bool hasForwardReferences = false;
 
     CachedText demangledName;
     CachedText baseName;
@@ -554,6 +605,9 @@ struct CPlusPlusDemangler {
         constructorOrDestructorVariant = -1;
         referencedTypes.clear();
         remainingWalkSteps = 0;
+        measureByNode.clear();
+        referencedTypeSize = 0;
+        hasForwardReferences = false;
         demangledName.clear();
         baseName.clear();
         templateArguments.clear();
@@ -764,6 +818,32 @@ struct CPlusPlusDemangler {
         }
     }
 
+    template <typename Field>
+    static void addTextSize(const Field &field, size_t &size) {
+        if constexpr (std::is_same_v<Field, std::string_view>) {
+            size += field.size();
+        }
+    }
+
+    template <typename NodeType>
+    static void addTextSizeOfNode(const NodeType *node, size_t &size) {
+        node->match([&](const auto &... fields) {
+            (addTextSize(fields, size), ...);
+        });
+    }
+
+    static void addTextSizeOfNode(const ForwardTemplateReference *, size_t &) {}
+
+    /// The length of the text `node` holds itself: a name, an ABI tag, a
+    /// literal's digits.
+    static size_t textSizeOf(const Node *node) {
+        size_t size = 0;
+        node->visit([&](const auto *concreteNode) {
+            addTextSizeOfNode(concreteNode, size);
+        });
+        return size;
+    }
+
     static std::vector<const Node *> childrenOf(const Node *node) {
         std::vector<const Node *> children;
         node->visit([&](const auto *concreteNode) {
@@ -771,13 +851,6 @@ struct CPlusPlusDemangler {
         });
         return children;
     }
-
-    /// The measure of a subtree with every shared node counted wherever it is
-    /// used, which is how printing meets it.
-    struct TreeMeasure {
-        size_t height = 1;
-        size_t printedSize = 0;
-    };
 
     static size_t saturatingSum(size_t first, size_t second) {
         size_t sum = 0;
@@ -800,8 +873,8 @@ struct CPlusPlusDemangler {
     /// The size a reference or a pack expansion adds shows only when the name
     /// is printed. A name with either is printed once here, which few names
     /// pay for.
-    static bool canBeTakenApart(const Node *root, size_t sizeLimit) {
-        std::unordered_map<const Node *, TreeMeasure> measureByNode;
+    bool canBeTakenApart(const Node *root, size_t sizeLimit) {
+        measureByNode.clear();
         std::unordered_set<const Node *> references;
         std::vector<const Node *> treeRoots{root};
         size_t totalHeight = 0;
@@ -835,10 +908,7 @@ struct CPlusPlusDemangler {
                     continue;
                 }
                 TreeMeasure measure;
-                measure.printedSize = printedSizeOfNode;
-                if (node->getKind() == Node::KNameType) {
-                    measure.printedSize += static_cast<const NameType *>(node)->getName().size();
-                }
+                measure.printedSize = printedSizeOfNode + textSizeOf(node);
                 for (const Node *child : children) {
                     const TreeMeasure &childMeasure = measureByNode[child];
                     measure.height = std::max(measure.height, childMeasure.height + 1);
@@ -855,7 +925,8 @@ struct CPlusPlusDemangler {
                 return false;
             }
         }
-        if (references.empty() && !hasPackExpansion) {
+        hasForwardReferences = !references.empty();
+        if (!hasForwardReferences && !hasPackExpansion) {
             return true;
         }
         BoundedOutputBuffer buffer(sizeLimit);
@@ -925,10 +996,37 @@ struct CPlusPlusDemangler {
 
     /// Records every named type `node` uses as a type.
     void collectTypes(const Node *node, int depth) {
-        auto record = [this](const Node *, ScopePath path) {
+        auto record = [this](const Node *type, ScopePath path) {
+            const auto measure = measureByNode.find(type);
+            if (measure != measureByNode.end()) {
+                referencedTypeSize = saturatingSum(referencedTypeSize, measure->second.printedSize);
+            }
             referencedTypes.push_back(std::move(path));
         };
         forEachNamedType(node, depth, record);
+    }
+
+    /// Whether the referenced types stay within `sizeLimit` spelled out. The
+    /// measure of a type does not count what a forward template reference in
+    /// it leads to, so with one in the name they are spelled out here.
+    bool referencedTypesStayWithin(size_t sizeLimit) const {
+        if (referencedTypeSize > sizeLimit) {
+            return false;
+        }
+        if (!hasForwardReferences) {
+            return true;
+        }
+        size_t printedSize = 0;
+        for (const ScopePath &path : referencedTypes) {
+            for (const ScopeComponent &component : path) {
+                const CPlusPlusDemanglerText text = component.nameText();
+                printedSize = saturatingSum(printedSize, text.length);
+                if (text.bytes == nullptr || printedSize > sizeLimit) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /// Prints a part of the signature into `part` with `print`, and records
@@ -944,6 +1042,10 @@ struct CPlusPlusDemangler {
         }
         TypeRecordingOutputBuffer buffer(typeNodes);
         print(buffer);
+        if (buffer.isExceeded()) {
+            part.isPresent = false;
+            return;
+        }
         part.text = buffer.text();
         std::vector<TypeRecordingOutputBuffer::Record> records = std::move(buffer.records);
         std::sort(records.begin(), records.end(), [](const auto &left, const auto &right) {
@@ -1205,8 +1307,7 @@ struct CPlusPlusDemangler {
     CPlusPlusDemanglerText baseNameText() {
         if (unnamedEntity != nullptr) {
             return baseName.get([this](std::string &text) {
-                text = printedText(unnamedEntity);
-                return true;
+                return printText(unnamedEntity, text);
             });
         }
         return entity.baseNameText();
@@ -1237,14 +1338,12 @@ bool CPlusPlusDemanglerParse(CPlusPlusDemangler *demangler, const char *mangledN
     if (mangledName == nullptr || !hasItaniumPrefix(mangledName, length)) {
         return false;
     }
-    if (mayNestPastTheParserHooks(std::string_view(mangledName, length))) {
-        return false;
-    }
     demangler->input.assign(mangledName, length);
-    demangler->parser.reset(demangler->input.data(), demangler->input.data() + demangler->input.size());
+    demangler->parser.reset(demangler->input, countOfProductionsWithoutHook(demangler->input));
     const size_t sizeLimit = maximumPrintedSize(length);
     const Node *root = demangler->parser.parse();
-    if (root == nullptr || !CPlusPlusDemangler::canBeTakenApart(root, sizeLimit)) {
+    if (root == nullptr || !demangler->canBeTakenApart(root, sizeLimit)) {
+        demangler->clear();
         return false;
     }
     demangler->root = root;
@@ -1252,7 +1351,8 @@ bool CPlusPlusDemanglerParse(CPlusPlusDemangler *demangler, const char *mangledN
     // reference leads there, so only names with references can run out.
     const size_t walkStepLimit = sizeLimit / printedSizeOfNode;
     demangler->remainingWalkSteps = walkStepLimit;
-    if (!demangler->analyze() || demangler->remainingWalkSteps == 0) {
+    if (!demangler->analyze() || demangler->remainingWalkSteps == 0
+        || !demangler->referencedTypesStayWithin(sizeLimit * referencedTypeSizeFactor)) {
         demangler->clear();
         return false;
     }
@@ -1271,8 +1371,7 @@ CPlusPlusDemanglerText CPlusPlusDemanglerGetDemangledName(CPlusPlusDemangler *de
         if (demangler->root == nullptr) {
             return false;
         }
-        text = printedText(demangler->root);
-        return true;
+        return printText(demangler->root, text);
     });
 }
 
@@ -1313,8 +1412,7 @@ CPlusPlusDemanglerText CPlusPlusDemanglerGetTemplateArguments(CPlusPlusDemangler
         if (demangler->unnamedEntity != nullptr || demangler->entity.templateArguments == nullptr) {
             return false;
         }
-        text = printedText(demangler->entity.templateArguments);
-        return true;
+        return printText(demangler->entity.templateArguments, text);
     });
 }
 
