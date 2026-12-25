@@ -46,6 +46,14 @@
 
 只剩 tag 位的地址与空指针一样抛错（本包的 `init(nonZeroBitPattern:)`）。`advanceAddress` 也先剥 tag：带 tag 的基址加上偏移不是进程能用的地址。
 
+## 空指针
+
+弱链接的符号在当前系统缺席时，dyld 把槽写成 0：协议一致性指向的协议、类型的父上下文都可能这样。相对间接指针自己不为空，为空的是它经过的那个槽。
+
+- **指向 Optional 的指针解析成 `nil`**，由 `Resolvable.valueOfNullPointer` 回答：Optional 答 `.some(nil)`，其余类型答 `nil`（没有能表示「没有」的值）。它是协议要求，所以泛型代码问得到。以前这个检查写在 `where Pointee: OptionalProtocol` 的扩展里，只有调用处知道具体类型时才选得中；经另一个指针解析时走的是协议的 witness，检查被绕过，在 `MachOImage` 上就去读地址 0，进程崩溃（2026-12-26 体检第 2 条，`NullPointerResolutionTests`）。
+- **指向其他类型的空指针抛错**：没有 bind / rebase 解析器的 context 读的是 dyld 已经修正过的内存，那里的 0 就是空指针。文件里不判：rebase 到镜像第一个字节时答案也是 0。
+- 判断前先剥 tag 位，用 `InProcessContext.addressMask`；`stripPointerTags(of:)` 每次都要找当前镜像、遍历 load command，放不进每次指针解析。
+
 ## 缓存范围（`cacheScope`）
 
 上层有些只读的接口要按镜像缓存结果。`ReadingContext` 用一条带默认值的要求说出自己读的是哪个范围：`MachOContext` 答 `.image(identifier:)`，`InProcessContext` 答 `.process`，其余一律 `.uncached`。

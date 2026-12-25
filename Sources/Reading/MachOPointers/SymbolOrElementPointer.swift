@@ -19,7 +19,12 @@ public enum SymbolOrElementPointer<Element: Resolvable>: RelativeIndirectType {
         switch self {
         case .symbol(let unsolvedSymbol):
             return .symbol(unsolvedSymbol)
-        case .address:
+        case .address(let address):
+            // Null once its tag bits are stripped: a weakly linked element
+            // that is missing.
+            if isNullPointer(address), let element = Element.valueOfNullPointer {
+                return .element(element)
+            }
             return try .element(Element.resolve(at: resolveAddress(in: context), in: context))
         }
     }
@@ -29,7 +34,7 @@ public enum SymbolOrElementPointer<Element: Resolvable>: RelativeIndirectType {
         case .symbol(let symbol):
             return try context.addressFromOffset(symbol.offset)
         case .address(let address):
-            return try context.addressFromVirtualAddress(address)
+            return try context.addressOfPointee(storedAddress: address)
         }
     }
 
@@ -51,24 +56,5 @@ public enum SymbolOrElementPointer<Element: Resolvable>: RelativeIndirectType {
             }
         }
         return try .address(context.readElement(at: address))
-    }
-}
-
-extension SymbolOrElementPointer where Element: OptionalProtocol {
-    public func resolve(in context: some ReadingContext) throws -> Resolved {
-        try resolveUnlessNull(in: context)
-    }
-
-    /// A stored address that is null once its tag bits are stripped
-    /// resolves to a `nil` element.
-    private func resolveUnlessNull(in context: some ReadingContext) throws -> Resolved {
-        switch self {
-        case .symbol(let unsolvedSymbol):
-            return .symbol(unsolvedSymbol)
-        case .address(let address) where stripPointerTags(of: address) == 0:
-            return .element(.none)
-        case .address:
-            return try .element(Element.resolve(at: resolveAddress(in: context), in: context))
-        }
     }
 }
