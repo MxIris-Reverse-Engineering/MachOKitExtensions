@@ -133,7 +133,7 @@ public final class SymbolIndexStore: Sendable {
         dropIndexesBuiltBefore(generation: generation)
         guard let storage = cache.storage(in: machO, buildUsing: { Storage(sweeping: $0, classifier: languageRegistry.classifier()) }) else { return nil }
         guard storage.languageGeneration < generation else { return storage }
-        cache.remove(for: machO)
+        cache.removeFinishedEntry(for: machO) { $0.languageGeneration < generation }
         return cache.storage(in: machO) { Storage(sweeping: $0, classifier: languageRegistry.classifier()) }
     }
 
