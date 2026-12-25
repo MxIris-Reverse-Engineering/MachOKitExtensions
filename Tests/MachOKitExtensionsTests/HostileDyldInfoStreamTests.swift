@@ -118,6 +118,20 @@ struct HostileDyldInfoStreamTests {
         }
     }
 
+    /// A stream the load command places past the end of the file, and one
+    /// that starts inside and ends past it.
+    @Test(arguments: [UInt32(0x7000_0000), 0x20])
+    func aStreamOutsideTheFileIsNotRead(offset: UInt32) async {
+        await #expect(processExitsWith: .success) { [offset] in
+            ExitTestWatchdog.exit {
+                HostileDyldInfoStreamTests.readsFixups { bytes in
+                    try CompiledFixtureCopies.placeDyldInfoStream(.rebase, at: offset, size: 0x7000_0000, in: &bytes)
+                    try CompiledFixtureCopies.placeDyldInfoStream(.bind, at: offset, size: 0x7000_0000, in: &bytes)
+                }
+            }
+        }
+    }
+
     /// The limits leave an ordinary file alone: every slot of a table longer
     /// than any other in these tests is found.
     @Test func everySlotOfAnOrdinaryFileIsStillFound() throws {

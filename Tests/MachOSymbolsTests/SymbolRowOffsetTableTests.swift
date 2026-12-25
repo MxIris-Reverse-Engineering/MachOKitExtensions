@@ -43,9 +43,8 @@ private struct ReferenceRowsByOffset {
         register(row, rawOffset: rawOffset, canonicalOffset: canonicalOffset, isNewRow: isNewRow)
     }
 
-    mutating func collectExportedSymbol(named name: String, rawOffset: Int?, offsetBase: Int) {
-        guard builder.existingRow(forName: name) == nil, let rawOffset else { return }
-        let canonicalOffset = rawOffset + offsetBase
+    mutating func collectExportedSymbol(named name: String, rawOffset: Int?, canonicalOffset: Int?) {
+        guard builder.existingRow(forName: name) == nil, let rawOffset, let canonicalOffset else { return }
         guard let (row, isNewRow) = builder.canonicalRow(forName: name, canonicalOffset: canonicalOffset, isExternal: false) else { return }
         register(row, rawOffset: rawOffset, canonicalOffset: canonicalOffset, isNewRow: isNewRow)
     }
@@ -74,9 +73,16 @@ private struct ReferenceRowsByOffset {
             let canonicalOffset = isFile ? symbolValueOffsetConverter.offset(forSymbolValue: symbol.offset) : symbol.offset
             reference.collectSymbol(named: symbol.name, rawOffset: symbol.offset, canonicalOffset: canonicalOffset, isDebuggingEntry: symbol.nlist.isDebuggingEntry)
         }
-        let exportedSymbolOffsetBase = isFile ? machO.startOffset : 0
         for exportedSymbol in machO.exportedSymbols {
-            reference.collectExportedSymbol(named: exportedSymbol.name, rawOffset: exportedSymbol.offset, offsetBase: exportedSymbolOffsetBase)
+            // A trie offset counts from the header: at the start offset of an
+            // image of a cache, at `__TEXT`'s address in any other file.
+            let canonicalOffset = exportedSymbol.offset.map { exportOffset in
+                if let file = machO.asMachOFile, file.cache == nil {
+                    return symbolValueOffsetConverter.offset(forSymbolValue: Int(file.preferredLoadAddress ?? 0) + exportOffset)
+                }
+                return exportOffset + (isFile ? machO.startOffset : 0)
+            }
+            reference.collectExportedSymbol(named: exportedSymbol.name, rawOffset: exportedSymbol.offset, canonicalOffset: canonicalOffset)
         }
         return reference.rowsByOffset
     }
@@ -176,8 +182,8 @@ struct SymbolRowOffsetTableTests {
             reference.collectSymbol(named: symbol.name, rawOffset: symbol.rawOffset, canonicalOffset: symbol.canonicalOffset, isDebuggingEntry: symbol.isDebuggingEntry)
         }
         for exportedSymbol in [("_exportedOnly", 0x70), ("_alias", 0x80)] {
-            accumulator.collectExportedSymbol(named: exportedSymbol.0, rawOffset: exportedSymbol.1, offsetBase: 0x1000)
-            reference.collectExportedSymbol(named: exportedSymbol.0, rawOffset: exportedSymbol.1, offsetBase: 0x1000)
+            accumulator.collectExportedSymbol(named: exportedSymbol.0, rawOffset: exportedSymbol.1, canonicalOffset: exportedSymbol.1 + 0x1000)
+            reference.collectExportedSymbol(named: exportedSymbol.0, rawOffset: exportedSymbol.1, canonicalOffset: exportedSymbol.1 + 0x1000)
         }
         let swept = accumulator.freeze(hasExportInformation: true)
         let table = swept.rowOffsetTable

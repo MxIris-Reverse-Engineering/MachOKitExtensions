@@ -52,7 +52,10 @@ public enum MachOTargetIdentifier: Hashable {
 extension MachOFile {
     public func resolveOffset(at address: UInt64) -> Int {
         if let offset = fileOffset(of: address) {
-            return offset.cast()
+            // By its bits: a malformed segment places an address past every
+            // `Int`, and the offset below zero that makes is one no read
+            // takes.
+            return Int(truncatingIfNeeded: offset)
         } else {
             return Int(bitPattern: UInt(truncatingIfNeeded: stripPointerTags(of: address)))
         }
@@ -133,7 +136,7 @@ extension MachOFile: MachORepresentableWithCache, @unchecked @retroactive Sendab
 
     public var startOffset: Int {
         if let cache {
-            headerStartOffsetInCache + cache.fileStartOffset.cast()
+            headerStartOffsetInCache &+ Int(truncatingIfNeeded: cache.fileStartOffset)
         } else {
             headerStartOffset
         }

@@ -40,7 +40,9 @@ extension MachOFile {
     public func cacheAndFileOffset(fromStart offset: UInt64) -> (DyldCache, UInt64)? {
         guard let cache else { return nil }
         return cacheAndFileOffset(
-            for: cache.mainCacheHeader.sharedRegionStart + offset
+            // An offset past the top of the address space wraps to an address
+            // no cache file holds.
+            for: cache.mainCacheHeader.sharedRegionStart &+ offset
         )
     }
 
@@ -76,7 +78,10 @@ extension MachOFile {
         }
 
         if let (cache, _offset) = resolveCacheStartOffsetIfNeeded(offset: offset), let resolved = cache.resolveOptionalRebase(at: _offset) {
-            let result = resolved - cache.mainCacheHeader.sharedRegionStart
+            // A mapping without slide information answers with the word as it
+            // is stored. One below the shared region is no pointer.
+            let (result, isBelowRegion) = resolved.subtractingReportingOverflow(cache.mainCacheHeader.sharedRegionStart)
+            guard !isBelowRegion else { return nil }
             cached.storage.memoize(result, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
             return result
         }
@@ -119,6 +124,23 @@ extension MachOFile {
         return nil
     }
 
+    /// Whether the file holds every opcode stream its LC_DYLD_INFO(_ONLY)
+    /// command places in it. Asked before MachOKit reads one, which stops the
+    /// process on a stream that lies outside.
+    private var holdsDyldInfoStreams: Bool {
+        guard let info = loadCommands.info(of: LoadCommand.dyldInfo) ?? loadCommands.info(of: LoadCommand.dyldInfoOnly) else { return false }
+        let layout = info.layout
+        let fileSize = UInt64(fileBytes.count)
+        return [
+            (layout.rebase_off, layout.rebase_size),
+            (layout.bind_off, layout.bind_size),
+            (layout.weak_bind_off, layout.weak_bind_size),
+            (layout.lazy_bind_off, layout.lazy_bind_size),
+        ].allSatisfy { offset, size in
+            UInt64(headerStartOffset) + UInt64(offset) + UInt64(size) <= fileSize
+        }
+    }
+
     // Built once per `MachOFile` instance and kept in its cache storage, so
     // threads that resolve rebases in a fresh file together all read the
     // index the first of them stored.
@@ -145,7 +167,7 @@ extension MachOFile {
     // set, which is dyld's initial state; the 32-bit text rebases of i386
     // are not pointers. A 32-bit file is not indexed, as for binds.
     private func makeDyldInfoRebaseTargetsByFileOffset() -> [UInt64: UInt64] {
-        guard is64Bit, let operations = rebaseOperations else { return [:] }
+        guard is64Bit, holdsDyldInfoStreams, let operations = rebaseOperations else { return [:] }
         // The load command's fields as they stand, not MachOKit's `Int`
         // accessors, which trap on a malformed binary's value of 2^63 or more.
         let segments = segments64
@@ -328,7 +350,7 @@ extension MachOFile {
     // the other two win a slot they share with it, which ld64 never writes:
     // a lazy slot holds a stub's import, which no other stream binds.
     private func makeDyldInfoBindsByFileOffset() -> [UInt64: DyldInfoBind] {
-        guard is64Bit else { return [:] }
+        guard is64Bit, holdsDyldInfoStreams else { return [:] }
         let segments = segments64
         let pointerSize = DyldInfoSlotWalker.pointerSize
         var bindsByFileOffset: [UInt64: DyldInfoBind] = [:]

@@ -31,13 +31,19 @@ extension CompiledFixtureCopies {
 
     /// Appends `opcodes` to the file and makes them its `stream`.
     package static func replaceDyldInfoStream(_ stream: DyldInfoStream, with opcodes: [UInt8], in bytes: inout Data) throws {
+        try placeDyldInfoStream(stream, at: UInt32(bytes.count), size: UInt32(opcodes.count), in: &bytes)
+        bytes.append(contentsOf: opcodes)
+    }
+
+    /// Makes the load command say that `stream` lies at `offset`, whether or
+    /// not the file reaches that far.
+    package static func placeDyldInfoStream(_ stream: DyldInfoStream, at offset: UInt32, size: UInt32, in bytes: inout Data) throws {
         let dyldInformation: Set<UInt32> = [0x22, 0x8000_0022]
         guard let commandOffset = loadCommands(in: bytes).first(where: { dyldInformation.contains($0.command) })?.offset else {
             throw Failure(description: "no LC_DYLD_INFO load command")
         }
-        write(UInt32(bytes.count), at: commandOffset + stream.rawValue, in: &bytes)
-        write(UInt32(opcodes.count), at: commandOffset + stream.rawValue + 4, in: &bytes)
-        bytes.append(contentsOf: opcodes)
+        write(offset, at: commandOffset + stream.rawValue, in: &bytes)
+        write(size, at: commandOffset + stream.rawValue + 4, in: &bytes)
     }
 
     /// Appends `trie` to the file and makes it its export trie.

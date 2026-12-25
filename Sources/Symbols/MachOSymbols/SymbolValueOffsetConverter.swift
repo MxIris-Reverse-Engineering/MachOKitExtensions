@@ -34,7 +34,7 @@ public struct SymbolValueOffsetConverter: Sendable {
             return
         }
         if let cache = machOFile.cache {
-            accounting = .sharedRegion(start: cache.mainCacheHeader.sharedRegionStart.cast())
+            accounting = .sharedRegion(start: Int(truncatingIfNeeded: cache.mainCacheHeader.sharedRegionStart))
         } else {
             accounting = .segments(machOFile.cached.segmentAddressMap)
         }
@@ -57,7 +57,7 @@ public struct SymbolValueOffsetConverter: Sendable {
         case .unchanged:
             return value
         case .sharedRegion(let sharedRegionStart):
-            return value >= 0 ? value - sharedRegionStart : value
+            return value >= 0 ? value &- sharedRegionStart : value
         case .segments(let segmentAddressMap):
             return segmentAddressMap.offset(forSymbolValue: value)
         }
