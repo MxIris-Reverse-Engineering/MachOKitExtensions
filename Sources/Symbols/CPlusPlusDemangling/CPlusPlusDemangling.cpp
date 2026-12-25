@@ -140,7 +140,20 @@ public:
 
 // ===== End of the code copied from libc++abi =====
 
-using Demangler = ManglingParser<DefaultAllocator>;
+// ===== Limits =====
+//
+// A symbol table is binary-supplied input, and a name of a few hundred bytes
+// within the grammar can take unbounded stack, time or memory to take apart.
+// A name past one of these limits is turned away as unparsable, as one the
+// grammar rejects is. Names compilers write stay far below them.
+
+/// How deep the parser may nest. It recurses once per pointer, template
+/// argument, expression and the like, before there is a tree to measure:
+/// seven thousand `P`s ran a 512 KB stack out, the stack of the threads that
+/// Swift concurrency runs tasks on. At this depth the costliest production
+/// takes some 250 KB in a debug build and 90 KB in a release build. A
+/// template argument takes three levels, so templates nest 128 deep.
+constexpr size_t maximumParseDepth = 384;
 
 /// The deepest a walk over types goes; real names stay far shallower. A
 /// forward template reference can make the AST cyclic, and the walk cuts a
@@ -151,16 +164,149 @@ constexpr int maximumTypeDepth = 64;
 /// parser reads a nested name in a loop, but printing a name and taking its
 /// scope path apart recurse once per level, so a crafted name a few hundred
 /// kilobytes long — a hundred thousand nested scopes — ran out of stack. A
-/// taller tree is turned away as unparsable. Real names stay far below this:
-/// a level is a scope, a template argument list, a pointer, and the like.
+/// level is a scope, a template argument list, a pointer, and the like.
 constexpr size_t maximumTreeHeight = 512;
 
+/// About how many characters a name may spell out, by its own length. A
+/// substitution stands for a whole type in three characters, so types that
+/// take the one before twice double with every layer: three hundred bytes
+/// spelled out gigabytes. In proportion to the name, so that the work a
+/// symbol table asks for stays in proportion to the table.
+size_t maximumPrintedSize(size_t nameLength) {
+    constexpr size_t allowance = size_t(1) << 16;
+    constexpr size_t charactersPerNameByte = 256;
+    constexpr size_t ceiling = size_t(1) << 24;
+    if (nameLength >= (ceiling - allowance) / charactersPerNameByte) {
+        return ceiling;
+    }
+    return allowance + nameLength * charactersPerNameByte;
+}
+
+/// What a node adds to `maximumPrintedSize` besides the text of a name.
+constexpr size_t printedSizeOfNode = 8;
+
+/// The vendored parser, turned back at `maximumParseDepth`. Every production
+/// that can contain itself comes through one of these, which the parser calls
+/// through `getDerived()`. The two it calls directly are counted in the text
+/// before parsing (`mayNestPastTheParserHooks`).
+class DepthLimitedParser : public AbstractManglingParser<DepthLimitedParser, DefaultAllocator> {
+    using Base = AbstractManglingParser<DepthLimitedParser, DefaultAllocator>;
+
+    size_t depth = 0;
+
+    /// `levelCount` is what the production takes of the depth: two for the
+    /// ones whose stack frames are about twice the size of the others'.
+    template <typename Parse>
+    Node *nested(size_t levelCount, Parse parse) {
+        if (depth + levelCount > maximumParseDepth) {
+            return nullptr;
+        }
+        depth += levelCount;
+        Node *node = parse();
+        depth -= levelCount;
+        return node;
+    }
+
+public:
+    using Base::Base;
+
+    Node *parseType() {
+        return nested(1, [this] { return Base::parseType(); });
+    }
+
+    Node *parseQualifiedType() {
+        return nested(1, [this] { return Base::parseQualifiedType(); });
+    }
+
+    Node *parseTemplateArg() {
+        return nested(1, [this] { return Base::parseTemplateArg(); });
+    }
+
+    Node *parseExpr() {
+        return nested(2, [this] { return Base::parseExpr(); });
+    }
+
+    Node *parseBracedExpr() {
+        return nested(1, [this] { return Base::parseBracedExpr(); });
+    }
+
+    Node *parseName(NameState *state = nullptr) {
+        return nested(1, [this, state] { return Base::parseName(state); });
+    }
+
+    Node *parseEncoding(bool parsesParameters = true) {
+        return nested(2, [this, parsesParameters] { return Base::parseEncoding(parsesParameters); });
+    }
+};
+
+using Demangler = DepthLimitedParser;
+
+/// Whether `name` holds more of the two productions the parser enters without
+/// a hook to count at than it may nest: a template template parameter or a
+/// parameter pack declaring another parameter (`Tt`, `Tp`), and a vendor
+/// extended type with an argument (`u`, a length, a name, `I`).
+bool mayNestPastTheParserHooks(std::string_view name) {
+    size_t productionCount = 0;
+    for (size_t position = 0; position + 1 < name.size(); ++position) {
+        const char next = name[position + 1];
+        const bool declaresTemplateParameter = name[position] == 'T' && (next == 't' || next == 'p');
+        const bool namesVendorType = name[position] == 'u' && next >= '0' && next <= '9';
+        if ((declaresTemplateParameter || namesVendorType) && ++productionCount > maximumParseDepth) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// An output buffer that owns its memory and stops taking nodes once it has
+/// printed `maximumSize` characters, or visited as many nodes. A pack
+/// expansion prints its pattern once per element, which no measure of the
+/// tree shows.
+class BoundedOutputBuffer : public OutputBuffer {
+public:
+    explicit BoundedOutputBuffer(size_t maximumSize = maximumPrintedSize(std::numeric_limits<size_t>::max())) : maximumSize(maximumSize) {}
+
+    ~BoundedOutputBuffer() override {
+        std::free(getBuffer());
+    }
+
+    bool isExceeded() const {
+        return exceeded;
+    }
+
+    std::string text() {
+        return std::string(getBuffer() == nullptr ? "" : getBuffer(), getCurrentPosition());
+    }
+
+    void printLeft(const Node &node) override {
+        if (takesAnotherNode()) {
+            OutputBuffer::printLeft(node);
+        }
+    }
+
+    void printRight(const Node &node) override {
+        if (takesAnotherNode()) {
+            OutputBuffer::printRight(node);
+        }
+    }
+
+private:
+    bool takesAnotherNode() {
+        if (exceeded || getCurrentPosition() > maximumSize || ++visitedNodeCount > maximumSize) {
+            exceeded = true;
+        }
+        return !exceeded;
+    }
+
+    size_t maximumSize;
+    size_t visitedNodeCount = 0;
+    bool exceeded = false;
+};
+
 std::string printedText(const Node *node) {
-    OutputBuffer buffer;
+    BoundedOutputBuffer buffer;
     node->print(buffer);
-    std::string text(buffer.getBuffer() == nullptr ? "" : buffer.getBuffer(), buffer.getCurrentPosition());
-    std::free(buffer.getBuffer());
-    return text;
+    return buffer.text();
 }
 
 const Node *withoutAbiTags(const Node *node) {
@@ -235,7 +381,7 @@ struct ScopeComponent {
                 text.assign(fixedName);
                 return true;
             }
-            OutputBuffer buffer;
+            BoundedOutputBuffer buffer;
             name->print(buffer);
             if (templateArguments != nullptr) {
                 templateArguments->print(buffer);
@@ -246,8 +392,7 @@ struct ScopeComponent {
                 buffer += ")";
                 appendQualifiers(buffer, function->getCVQuals(), function->getRefQual());
             }
-            text.assign(buffer.getBuffer() == nullptr ? "" : buffer.getBuffer(), buffer.getCurrentPosition());
-            std::free(buffer.getBuffer());
+            text = buffer.text();
             if (dropsStandardPrefix && text.compare(0, 5, "std::") == 0) {
                 text.erase(0, 5);
             }
@@ -310,7 +455,7 @@ struct PrintedSignaturePart {
 /// qualifier that is a type elsewhere in the signature (`S0_` reuses the
 /// node of `CA::Foo` in `CA::Foo::Bar`) — unless a template argument list
 /// sits in between: an argument's types are types of their own.
-class TypeRecordingOutputBuffer final : public OutputBuffer {
+class TypeRecordingOutputBuffer final : public BoundedOutputBuffer {
 public:
     struct Record {
         size_t start;
@@ -332,7 +477,7 @@ public:
         }
         const size_t start = getCurrentPosition();
         // `Node::printLeft` is private to `OutputBuffer` itself.
-        OutputBuffer::printLeft(node);
+        BoundedOutputBuffer::printLeft(node);
         isInsideName = wasInsideName;
         if (isRecorded) {
             records.push_back(Record{start, getCurrentPosition(), &node});
@@ -386,6 +531,9 @@ struct CPlusPlusDemangler {
     uint32_t qualifiers = 0;
     int32_t constructorOrDestructorVariant = -1;
     std::vector<ScopePath> referencedTypes;
+    /// The nodes the walks over this name's types may still visit
+    /// (`forEachNamedType`).
+    size_t remainingWalkSteps = 0;
 
     CachedText demangledName;
     CachedText baseName;
@@ -405,6 +553,7 @@ struct CPlusPlusDemangler {
         qualifiers = 0;
         constructorOrDestructorVariant = -1;
         referencedTypes.clear();
+        remainingWalkSteps = 0;
         demangledName.clear();
         baseName.clear();
         templateArguments.clear();
@@ -623,44 +772,95 @@ struct CPlusPlusDemangler {
         return children;
     }
 
-    /// Whether the tree under `root` is at most `maximumTreeHeight` tall,
-    /// measured without recursing: the point is to turn a tree away before
-    /// anything recursive walks it. A node the tree shares is measured once.
-    /// A forward template reference counts as a leaf, which keeps the
-    /// measure finite where its `Ref` closes a cycle.
-    static bool isShallowEnough(const Node *root) {
-        std::unordered_map<const Node *, size_t> heightByNode;
+    /// The measure of a subtree with every shared node counted wherever it is
+    /// used, which is how printing meets it.
+    struct TreeMeasure {
+        size_t height = 1;
+        size_t printedSize = 0;
+    };
+
+    static size_t saturatingSum(size_t first, size_t second) {
+        size_t sum = 0;
+        return __builtin_add_overflow(first, second, &sum) ? std::numeric_limits<size_t>::max() : sum;
+    }
+
+    /// Whether the tree under `root` stays within `maximumTreeHeight` and
+    /// `sizeLimit`, measured without recursing: the point is to turn a tree
+    /// away before anything recursive walks it. A node the tree shares is
+    /// measured once.
+    ///
+    /// Printing follows a forward template reference to its target, which may
+    /// hold more of them, so each target is measured as a tree of its own,
+    /// in which a reference is a leaf. That keeps the measure finite where a
+    /// `Ref` closes a cycle. Printing enters a reference only once at a time,
+    /// so it descends through each target at most once: the heights of the
+    /// name's tree and of every reference's target add up to a bound on how
+    /// deep it goes.
+    ///
+    /// The size a reference or a pack expansion adds shows only when the name
+    /// is printed. A name with either is printed once here, which few names
+    /// pay for.
+    static bool canBeTakenApart(const Node *root, size_t sizeLimit) {
+        std::unordered_map<const Node *, TreeMeasure> measureByNode;
+        std::unordered_set<const Node *> references;
+        std::vector<const Node *> treeRoots{root};
+        size_t totalHeight = 0;
+        bool hasPackExpansion = false;
         // A node, and whether its children are measured already.
-        std::vector<std::pair<const Node *, bool>> pending{{root, false}};
-        while (!pending.empty()) {
-            auto [node, childrenAreMeasured] = pending.back();
-            pending.pop_back();
-            if (heightByNode.count(node) != 0) {
-                continue;
-            }
-            std::vector<const Node *> children;
-            if (node->getKind() != Node::KForwardTemplateReference) {
-                children = childrenOf(node);
-            }
-            if (!childrenAreMeasured) {
-                pending.emplace_back(node, true);
-                for (const Node *child : children) {
-                    if (heightByNode.count(child) == 0) {
-                        pending.emplace_back(child, false);
-                    }
+        std::vector<std::pair<const Node *, bool>> pending;
+        while (!treeRoots.empty()) {
+            const Node *treeRoot = treeRoots.back();
+            treeRoots.pop_back();
+            pending.emplace_back(treeRoot, false);
+            while (!pending.empty()) {
+                auto [node, childrenAreMeasured] = pending.back();
+                pending.pop_back();
+                if (measureByNode.count(node) != 0) {
+                    continue;
                 }
-                continue;
+                std::vector<const Node *> children = childrenOf(node);
+                if (node->getKind() == Node::KForwardTemplateReference) {
+                    if (references.insert(node).second) {
+                        treeRoots.insert(treeRoots.end(), children.begin(), children.end());
+                    }
+                    children.clear();
+                }
+                if (!childrenAreMeasured) {
+                    pending.emplace_back(node, true);
+                    for (const Node *child : children) {
+                        if (measureByNode.count(child) == 0) {
+                            pending.emplace_back(child, false);
+                        }
+                    }
+                    continue;
+                }
+                TreeMeasure measure;
+                measure.printedSize = printedSizeOfNode;
+                if (node->getKind() == Node::KNameType) {
+                    measure.printedSize += static_cast<const NameType *>(node)->getName().size();
+                }
+                for (const Node *child : children) {
+                    const TreeMeasure &childMeasure = measureByNode[child];
+                    measure.height = std::max(measure.height, childMeasure.height + 1);
+                    measure.printedSize = saturatingSum(measure.printedSize, childMeasure.printedSize);
+                }
+                if (measure.height > maximumTreeHeight || measure.printedSize > sizeLimit) {
+                    return false;
+                }
+                hasPackExpansion = hasPackExpansion || node->getKind() == Node::KParameterPackExpansion;
+                measureByNode[node] = measure;
             }
-            size_t height = 1;
-            for (const Node *child : children) {
-                height = std::max(height, heightByNode[child] + 1);
-            }
-            if (height > maximumTreeHeight) {
+            totalHeight += measureByNode[treeRoot].height;
+            if (totalHeight > maximumTreeHeight) {
                 return false;
             }
-            heightByNode[node] = height;
         }
-        return true;
+        if (references.empty() && !hasPackExpansion) {
+            return true;
+        }
+        BoundedOutputBuffer buffer(sizeLimit);
+        root->print(buffer);
+        return !buffer.isExceeded();
     }
 
     /// Calls `body` with every named type `node` uses as a type and the
@@ -688,11 +888,16 @@ struct CPlusPlusDemangler {
     /// node is its own ancestor. The depth limit alone let a name whose types
     /// loop back on themselves several ways at once branch on every turn
     /// until the limit, which for `__ZcvT_IPFS_S_S_EEv` is about 3^21 nodes.
+    ///
+    /// References that lead to one another through several others can still be
+    /// followed in very many orders without any path repeating a node, so the
+    /// walks of one name share `remainingWalkSteps`.
     template <typename Body>
     void forEachNamedType(const Node *node, int depth, Body &body, std::unordered_set<const Node *> &nodesOnPath) {
-        if (node == nullptr || depth > maximumTypeDepth || !nodesOnPath.insert(node).second) {
+        if (node == nullptr || depth > maximumTypeDepth || remainingWalkSteps == 0 || !nodesOnPath.insert(node).second) {
             return;
         }
+        --remainingWalkSteps;
         WalkPathEntry pathEntry{nodesOnPath, node};
         if (isNamedType(node)) {
             ScopePath path;
@@ -739,8 +944,7 @@ struct CPlusPlusDemangler {
         }
         TypeRecordingOutputBuffer buffer(typeNodes);
         print(buffer);
-        part.text.assign(buffer.getBuffer() == nullptr ? "" : buffer.getBuffer(), buffer.getCurrentPosition());
-        std::free(buffer.getBuffer());
+        part.text = buffer.text();
         std::vector<TypeRecordingOutputBuffer::Record> records = std::move(buffer.records);
         std::sort(records.begin(), records.end(), [](const auto &left, const auto &right) {
             return left.start != right.start ? left.start < right.start : left.end > right.end;
@@ -1033,17 +1237,28 @@ bool CPlusPlusDemanglerParse(CPlusPlusDemangler *demangler, const char *mangledN
     if (mangledName == nullptr || !hasItaniumPrefix(mangledName, length)) {
         return false;
     }
+    if (mayNestPastTheParserHooks(std::string_view(mangledName, length))) {
+        return false;
+    }
     demangler->input.assign(mangledName, length);
     demangler->parser.reset(demangler->input.data(), demangler->input.data() + demangler->input.size());
+    const size_t sizeLimit = maximumPrintedSize(length);
     const Node *root = demangler->parser.parse();
-    if (root == nullptr || !CPlusPlusDemangler::isShallowEnough(root)) {
+    if (root == nullptr || !CPlusPlusDemangler::canBeTakenApart(root, sizeLimit)) {
         return false;
     }
     demangler->root = root;
-    if (!demangler->analyze()) {
+    // Every node a walk visits adds this much to the printed size, unless a
+    // reference leads there, so only names with references can run out.
+    const size_t walkStepLimit = sizeLimit / printedSizeOfNode;
+    demangler->remainingWalkSteps = walkStepLimit;
+    if (!demangler->analyze() || demangler->remainingWalkSteps == 0) {
         demangler->clear();
         return false;
     }
+    // For the walks printing the signature makes, which go over the same
+    // types again.
+    demangler->remainingWalkSteps = walkStepLimit;
     return true;
 }
 
