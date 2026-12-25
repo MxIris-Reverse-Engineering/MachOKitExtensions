@@ -41,8 +41,18 @@ struct ImplementationIdentity: Hashable, Sendable {
 /// caller's: the store reads them from images, tests make them up.
 struct VirtualFunctionNaming<ClassReference: Hashable> {
     struct Slot {
-        let name: CPlusPlusSymbolName?
+        /// The name a symbol gives the slot's implementation.
+        let symbolName: CPlusPlusSymbolName?
+        /// The name a class provider inferred for the function the slot
+        /// declares.
+        let declaredName: CPlusPlusSymbolName?
         let identity: ImplementationIdentity
+
+        init(symbolName: CPlusPlusSymbolName?, declaredName: CPlusPlusSymbolName? = nil, identity: ImplementationIdentity) {
+            self.symbolName = symbolName
+            self.declaredName = declaredName
+            self.identity = identity
+        }
     }
 
     /// Bases are followed at most this deep, in case data loops.
@@ -66,8 +76,9 @@ struct VirtualFunctionNaming<ClassReference: Hashable> {
         var depth = 0
         while let current = candidate, depth < Self.maximumDepth {
             guard let slots = primarySlots(current), slotIndex < slots.count else { break }
-            if let name = slots[slotIndex].name {
-                return CPlusPlusVirtualFunction.BaseFunction(className: className(current), name: name, isInherited: isInherited)
+            let slot = slots[slotIndex]
+            if let name = slot.symbolName ?? slot.declaredName {
+                return CPlusPlusVirtualFunction.BaseFunction(className: className(current), name: name, isInherited: isInherited, isNameInferred: slot.symbolName == nil)
             }
             candidate = primaryBase(current)
             depth += 1

@@ -46,22 +46,35 @@ public struct CPlusPlusVirtualFunction: Hashable, Sendable, CustomStringConverti
     /// file binds the slot to. `nil` when stripped.
     public let symbolName: CPlusPlusSymbolName?
 
+    /// The function the slot declares, as a ``CPlusPlusClassProviding``
+    /// provider inferred it; `nil` when none did.
+    public let declaredName: CPlusPlusSymbolName?
+
     /// The base class function the slot overrides or inherits; `nil` for a
     /// function the class introduces, or when the base cannot be read. The
     /// rules may learn more, so a slot without a base function can gain one
     /// in a later version.
     public let baseFunction: BaseFunction?
 
-    init(slotIndex: Int, implementation: Implementation, symbolName: CPlusPlusSymbolName?, baseFunction: BaseFunction?) {
+    init(slotIndex: Int, implementation: Implementation, symbolName: CPlusPlusSymbolName?, declaredName: CPlusPlusSymbolName? = nil, baseFunction: BaseFunction?) {
         self.slotIndex = slotIndex
         self.implementation = implementation
         self.symbolName = symbolName
+        self.declaredName = declaredName
         self.baseFunction = baseFunction
     }
 
-    /// ``symbolName``, else the name of ``baseFunction``.
+    /// ``symbolName``, else ``declaredName``, else the name of
+    /// ``baseFunction``.
     public var name: CPlusPlusSymbolName? {
-        symbolName ?? baseFunction?.name
+        symbolName ?? declaredName ?? baseFunction?.name
+    }
+
+    /// Whether ``name`` was inferred, for this slot or for the base function
+    /// it comes from, rather than read from a symbol.
+    public var isNameInferred: Bool {
+        guard symbolName == nil else { return false }
+        return declaredName != nil || baseFunction?.isNameInferred == true
     }
 
     public var description: String {
@@ -98,10 +111,15 @@ extension CPlusPlusVirtualFunction {
         /// overriding it.
         public let isInherited: Bool
 
-        init(className: String, name: CPlusPlusSymbolName?, isInherited: Bool) {
+        /// Whether ``name`` is the base slot's
+        /// ``CPlusPlusVirtualFunction/declaredName`` rather than a symbol's.
+        public let isNameInferred: Bool
+
+        init(className: String, name: CPlusPlusSymbolName?, isInherited: Bool, isNameInferred: Bool = false) {
             self.className = className
             self.name = name
             self.isInherited = isInherited
+            self.isNameInferred = isNameInferred
         }
     }
 }

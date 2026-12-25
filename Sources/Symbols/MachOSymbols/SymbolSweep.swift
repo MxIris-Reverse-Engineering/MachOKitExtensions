@@ -27,6 +27,9 @@ import MachOKit
 /// - a file's symbol value is a virtual address, converted to the offset the
 ///   rest of the package uses (``SymbolValueOffsetConverter``), and its row is
 ///   listed under both;
+/// - an image read from a file also gets the names the registered
+///   ``SupplementalSymbolProviding`` providers have for it, at the addresses
+///   it does not name itself;
 /// - every export-trie entry counts as export information, routed or not.
 ///
 /// Rows of an in-process image point into its string table instead of
@@ -47,13 +50,23 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
         sweptTablesByTable[table] ?? emptyTable
     }
 
-    public init(sweeping machO: some MachORepresentableWithCache, routing: Routing, languageRegistry: SymbolLanguageRegistry = .shared) {
-        self.init(sweeping: machO, routing: routing, classifier: languageRegistry.classifier())
+    public init(
+        sweeping machO: some MachORepresentableWithCache,
+        routing: Routing,
+        languageRegistry: SymbolLanguageRegistry = .shared,
+        supplementalSymbolProviders: SupplementalSymbolProviderRegistry = .shared
+    ) {
+        self.init(sweeping: machO, routing: routing, classifier: languageRegistry.classifier(), supplementalSymbolProviders: supplementalSymbolProviders)
     }
 
     /// Sweeps classifying every name with `classifier`, one registry's
     /// registrations at one moment.
-    init(sweeping machO: some MachORepresentableWithCache, routing: Routing, classifier: SymbolLanguageClassifier) {
+    init(
+        sweeping machO: some MachORepresentableWithCache,
+        routing: Routing,
+        classifier: SymbolLanguageClassifier,
+        supplementalSymbolProviders: SupplementalSymbolProviderRegistry = .shared
+    ) {
         let machOImage = machO.asMachOImage
         let mappedSymbols64 = machOImage?.symbols64
         let mappedSymbols32 = machOImage?.symbols32
@@ -140,6 +153,26 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
                     isDebuggingEntry: isDebuggingEntry,
                     isLocal: isLocal
                 )
+            }
+            // The names others have for the image go in first. A name keeps
+            // the offset it was last filed under, so where the image spells
+            // the same name at another address (two files' `static` functions),
+            // the image's own stands.
+            if let machOFile = machO.asMachOFile {
+                let supplementalSymbols = supplementalSymbolProviders.supplementalSymbols(for: machOFile)
+                if !supplementalSymbols.isEmpty {
+                    var ownAddresses: Set<Int> = []
+                    for symbol in machO.symbols where !symbol.nlist.isExternal && !symbol.nlist.isIndirect && !symbol.nlist.isDebuggingEntry {
+                        ownAddresses.insert(symbol.offset)
+                    }
+                    for supplementalSymbol in supplementalSymbols {
+                        let address = Int(bitPattern: UInt(supplementalSymbol.address))
+                        guard !ownAddresses.contains(address) else { continue }
+                        supplementalSymbol.name.withCString { nameC in
+                            collectCopiedSymbol(named: nameC, name: supplementalSymbol.name, rawOffset: address, isDebuggingEntry: false, isLocal: true)
+                        }
+                    }
+                }
             }
             for symbol in machO.symbols where !symbol.nlist.isExternal && !symbol.nlist.isIndirect {
                 let name = symbol.name

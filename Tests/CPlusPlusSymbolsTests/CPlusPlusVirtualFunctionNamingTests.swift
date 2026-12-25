@@ -26,9 +26,10 @@ struct CPlusPlusVirtualFunctionNamingTests {
             )
         }
 
-        static func slot(_ mangledName: String?, at offset: Int) -> VirtualFunctionNaming<String>.Slot {
+        static func slot(_ mangledName: String?, declaring declaredFunctionName: String? = nil, at offset: Int) -> VirtualFunctionNaming<String>.Slot {
             .init(
-                name: mangledName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
+                symbolName: mangledName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
+                declaredName: declaredFunctionName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
                 identity: ImplementationIdentity(location: .local(imagePath: "made-up", offset: offset), mangledName: mangledName)
             )
         }
@@ -51,6 +52,32 @@ struct CPlusPlusVirtualFunctionNamingTests {
         #expect(baseFunction.className == "Root")
         #expect(baseFunction.name?.demangledName == "Root::run()")
         #expect(!baseFunction.isInherited)
+    }
+
+    @Test func aNameFromASymbolOfTheBaseIsNotInferred() throws {
+        let naming = Self.madeUpHierarchy().naming
+        let identity = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x300), mangledName: nil)
+        #expect(naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle")?.isNameInferred == false)
+    }
+
+    @Test func anUnnamedSlotTakesTheDeclaredNameOfTheBaseAsInferred() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.slotsByClass["Root"] = [MadeUpHierarchy.slot(nil, declaring: "__ZN4Root3runEv", at: 0x100)]
+        let identity = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x300), mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle"))
+        #expect(baseFunction.className == "Root")
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(baseFunction.isNameInferred)
+        #expect(!baseFunction.isInherited)
+    }
+
+    @Test func aSymbolOfTheBaseWinsOverItsDeclaredName() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.slotsByClass["Root"] = [MadeUpHierarchy.slot("__ZN4Root3runEv", declaring: "__ZN4Root4stopEv", at: 0x100)]
+        let identity = ImplementationIdentity(location: nil, mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle"))
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(!baseFunction.isNameInferred)
     }
 
     @Test func aSlotKeepingTheBaseImplementationIsInherited() throws {

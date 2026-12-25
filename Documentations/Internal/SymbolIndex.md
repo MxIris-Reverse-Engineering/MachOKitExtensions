@@ -61,6 +61,7 @@ routing 有四个要求，正好是各个 store 在采集里不同的地方：�
 - 间接条目（`N_INDR`，即 `isIndirect`）也不收：它是逐个转出的别的镜像的符号，值是所代表名字在字符串表里的位置，不是本镜像的偏移。libc++ 就这样逐个转出 libc++abi 的 `std::exception` 成员；3.2.0 及以前收了它们，把 `std::exception::what()` 登记在字符串表的位置上，C++ 作用域树也因此凭空多出 libc++ 自己的 `std::exception`（RuntimeViewer 接入 C++ 对象时发现，测试 `IndirectSymbolEntryTests`、`IndirectSymbolEntryScopeTests`）。导出表里的转出项本来就没有偏移、不建行，与这里无关。
 - 名为 `<redacted>` 的条目不算名字：真机的 dyld shared cache 把镜像里的本地符号名都抹成它。它的偏移交给 `tableForUnnamedSymbols`。
 - 从真机缓存文件读出的镜像，接着采 `MachOFile.unmappedLocalSymbols`——缓存另外存着的真名：iOS 15 起在旁边的 `.symbols` 文件，更早的在主缓存文件末尾。它们都是本地符号、走与 `LC_SYMTAB` 相同的规则，与 `LC_SYMTAB` 里还有名字的条目从不重叠，覆盖每一个被抹的地址（iOS 15.4、26.0 上核对过）。缺 `.symbols`、UUID 对不上或文件被截断时没有这一趟，被抹的函数就只剩边界。进程内的镜像没有这一趟：`.symbols` 不映射进进程。
+- 从文件读出的镜像还会问一遍 `SupplementalSymbolProviderRegistry` 里登记的提供者（例如 MachOKernelCache 从 KDK 的 dSYM 取内核符号），把它们给的名字并进来。两条规则：镜像自己已有名字的地址不补；补的名字**先于**镜像自己的登记——一个名字的偏移取最后一次出现，两个目标文件里同名的 static 函数分属两处地址时，镜像自己的那处不能被挤掉。提供者要在读第一个镜像之前登记，已经建好的索引不会重建。进程内的镜像不问。
 - 调试条目（STABS）只占行：名字还没有行时建一个占位行，此后不改它的偏移、不登记到任何偏移。行序因此跟着调试映射走，也就是源码顺序。
 - 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件与 fileset 子镜像里落盘字节是文件偏移，zerofill BSS 尾部保留原始虚拟地址以免与紧随其后的文件段碰撞；高半区内核 bit-63 地址按 `UInt64(bitPattern:)` 匹配段表；cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
 - fileset 子镜像的导出表偏移相对子镜像 `__TEXT` 起点（`preferredLoadAddress`），`SymbolSweep` 先加回 `__TEXT` 地址再经 `SymbolValueOffsetConverter` 归入规范化偏移。

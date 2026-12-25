@@ -26,10 +26,17 @@ public struct CPlusPlusSupplementalVirtualTable: Hashable, Sendable {
     /// The virtual function slots starting at ``addressPointOffset``.
     public let slots: [Slot]
 
-    public init(addressPointOffset: Int, offsetToTop: Int, slots: [Slot]) {
+    /// Mangled names of the functions slots declare, by position in
+    /// ``slots`` — for slots whose implementation no symbol names, such as a
+    /// pure virtual function or one of a stripped image. A name given here is
+    /// inferred: the image itself does not spell it.
+    public let declaredFunctionNames: [Int: String]
+
+    public init(addressPointOffset: Int, offsetToTop: Int, slots: [Slot], declaredFunctionNames: [Int: String] = [:]) {
         self.addressPointOffset = addressPointOffset
         self.offsetToTop = offsetToTop
         self.slots = slots
+        self.declaredFunctionNames = declaredFunctionNames
     }
 }
 

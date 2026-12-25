@@ -63,6 +63,8 @@
 - **继承还是覆盖**：和直接主基类同一格比较实现。同一个独立文件比偏移，cache 与进程内比绝对地址，否则比修饰名（派生类 bind 到基类导出的那个函数，就是原样继承）。
 - 递归深度上限 64，防坏数据成环。
 
+- **推断的名字**：`CPlusPlusClassProviding` 的提供者可以在 `CPlusPlusSupplementalVirtualTable.declaredFunctionNames` 里按槽位给出 mangled name，用在实现没有符号、或槽位是纯虚函数的地方。取名顺序是实现上的符号、本槽的推断名、沿主基类往上最近的名字。推断名不进符号索引，也不参与「是不是同一个实现」的判断；`isNameInferred` 说明 `name` 是不是这样得来的，子类从基类拿到推断名时同样为真。
+
 ## 跨镜像（`BaseClassLocator`）
 
 | 根镜像 | 怎么找基类所在的镜像 |
