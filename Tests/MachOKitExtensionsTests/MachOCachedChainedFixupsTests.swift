@@ -9,7 +9,7 @@ struct MachOCachedChainedFixupsTests {
     @Test("fixupPointers holds every chained fixup MachOKit walks", arguments: ChainedFixupsFixture.paths)
     func fixupPointersCoverEveryFixup(fixturePath: String) throws {
         for machOFile in try ChainedFixupsFixture.machOFiles(atPath: fixturePath) {
-            let expectedOffsets = Set(ChainedFixupsFixture.fixupPointers(of: machOFile).map(\.offset))
+            let expectedOffsets = Set(ChainedFixupsFixture.slotOffsets(of: machOFile))
             try #require(!expectedOffsets.isEmpty, "\(machOFile.header.cpu) has no chained fixups")
             #expect(Set(machOFile.cached.fixupPointers.keys) == expectedOffsets, "\(machOFile.header.cpu)")
         }

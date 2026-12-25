@@ -36,7 +36,7 @@ struct SystemRootSearchPathTests {
         let locator = FileDependencyLocator(searchPaths: [.systemRoot(path: root.path)])
         #expect(locator.loadFailures.isEmpty)
         let located = try #require(locator.locate(loadName: loadName))
-        #expect(located.url.path == probeURL.path)
+        #expect(located.url?.path == probeURL.path)
         // Only absolute load names are joined onto the root.
         #expect(locator.locate(loadName: "@rpath/Probe.framework/Probe") == nil)
         #expect(locator.locate(loadName: "/System/Library/Frameworks/Missing.framework/Missing") == nil)

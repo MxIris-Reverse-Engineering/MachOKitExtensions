@@ -76,7 +76,9 @@ extension DependencySearchPath {
     /// shape — a third-party app under `/Applications`, a build product —
     /// infers nothing, and its caller adds the host cache or explicit paths.
     public static func inferred(forRoot root: MachOFile) -> [DependencySearchPath] {
-        inferred(forRootFileAt: root.url, installName: root.imagePath, architectureName: architectureName(of: root.header.cpu))
+        // A root opened from bytes in memory sits nowhere on disk.
+        guard let rootFileURL = root.url else { return [] }
+        return inferred(forRootFileAt: rootFileURL, installName: root.imagePath, architectureName: architectureName(of: root.header.cpu))
     }
 
     /// ``inferred(forRoot:)`` over the three facts it reads off the file.

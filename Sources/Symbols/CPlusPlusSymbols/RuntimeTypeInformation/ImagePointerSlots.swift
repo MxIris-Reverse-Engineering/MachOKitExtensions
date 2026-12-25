@@ -330,11 +330,13 @@ final class ImagePointerSlots: @unchecked Sendable {
               case .filesetFile(let outerTextAddress, let imageAddressRanges, let offsetForAddress) = source else {
             return [:]
         }
+        let slotOffsets = ChainedFixupSlotOffsets(of: fileset)
         var contentsByOffset: [Int: Content] = [:]
         for range in dataSectionRanges where range.lowerBound >= 0 && range.upperBound > range.lowerBound {
             let fileRange = UInt64(range.lowerBound) ..< UInt64(range.upperBound)
             for pointer in chainedFixups.pointers(inFileRange: fileRange, in: fileset) {
                 guard pointer.fixupInfo.rebase != nil,
+                      let slotOffset = slotOffsets.fileOffset(of: pointer),
                       let runtimeOffset = pointer.rebaseTargetRuntimeOffset(for: fileset),
                       let content = Self.filesetContent(
                           runtimeOffset: runtimeOffset,
@@ -344,7 +346,7 @@ final class ImagePointerSlots: @unchecked Sendable {
                       ) else {
                     continue
                 }
-                contentsByOffset[pointer.offset] = content
+                contentsByOffset[slotOffset] = content
             }
         }
         return contentsByOffset

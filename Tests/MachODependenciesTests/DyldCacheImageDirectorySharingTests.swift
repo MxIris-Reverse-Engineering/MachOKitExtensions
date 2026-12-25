@@ -114,7 +114,7 @@ struct DyldCacheImageDirectorySharingTests {
         try Self.expectAnswersMatch(locator: locator, reference: reference, loadNames: Self.sampleLoadNames + reference.everyLoadName)
 
         let foundation = try #require(locator.locate(loadName: Self.foundationInstallPath))
-        #expect(foundation.url.path.hasPrefix(archivedCache.url.deletingLastPathComponent().path))
+        #expect(foundation.filePath.hasPrefix(archivedCache.url.deletingLastPathComponent().path))
     }
 
     private static func expectAnswersMatch(locator: FileDependencyLocator, reference: ReferenceCacheIndex, loadNames: [String]) throws {
@@ -138,9 +138,9 @@ struct DyldCacheImageDirectorySharingTests {
         let headerStartOffsetInCache: Int
 
         init?(_ machOFile: MachOFile?) {
-            guard let machOFile else { return nil }
+            guard let machOFile, let cacheFileURL = machOFile.url else { return nil }
             imagePath = machOFile.imagePath
-            cacheFilePath = machOFile.url.standardizedFileURL.path
+            cacheFilePath = cacheFileURL.standardizedFileURL.path
             headerStartOffsetInCache = machOFile.headerStartOffsetInCache
         }
 

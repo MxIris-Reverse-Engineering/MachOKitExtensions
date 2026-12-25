@@ -8,8 +8,9 @@ extension MachOCached where Base == MachOFile {
         storage.memoized(\.dyldChainedFixups) { base.dyldChainedFixups }
     }
 
-    /// Every chained fixup pointer of the file, keyed by its offset from the
-    /// Mach-O header.
+    /// Every chained fixup pointer of the file, keyed by the offset of its slot
+    /// from the Mach-O header, which is not the VM offset the pointer states
+    /// (`ChainedFixupSlotOffsets`).
     ///
     /// Built once by walking every chain of every segment. MachOKit walks the
     /// chains again on each `resolveRebase(at:)` / `resolveBind(at:)` call;
@@ -20,17 +21,19 @@ extension MachOCached where Base == MachOFile {
                   let startsInImage = dyldChainedFixups.startsInImage else {
                 return [:]
             }
+            let slotOffsets = ChainedFixupSlotOffsets(of: base)
             var fixupPointersByOffset: [Int: DyldChainedFixupPointer] = [:]
             for startsInSegment in dyldChainedFixups.startsInSegments(of: startsInImage) {
                 for pointer in dyldChainedFixups.pointers(of: startsInSegment, in: base) {
-                    fixupPointersByOffset[pointer.offset] = pointer
+                    guard let slotOffset = slotOffsets.fileOffset(of: pointer) else { continue }
+                    fixupPointersByOffset[slotOffset] = pointer
                 }
             }
             return fixupPointersByOffset
         }
     }
 
-    /// The chained fixup pointer at `offset` from the Mach-O header, if any.
+    /// The chained fixup pointer whose slot is at `offset` from the Mach-O header, if any.
     public func fixupPointer(at offset: Int) -> DyldChainedFixupPointer? {
         fixupPointers[offset]
     }

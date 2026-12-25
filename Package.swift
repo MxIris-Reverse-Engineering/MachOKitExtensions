@@ -187,7 +187,10 @@ let package = Package(
                 // 0.55.108 throws where opening a cache whose files were cut
                 // off trapped, and resolves the pointers of the caches of
                 // iOS 13 and before.
-                from: "0.55.108"
+                // 0.57.100 is the fork's release over upstream 0.57.0, the first
+                // whose `MachOFile.url` is optional and whose chained fixups state
+                // their slots as VM offsets (`ChainedFixupSlotOffsets`).
+                from: "0.57.100"
             )
         ),
         .package(
@@ -199,7 +202,7 @@ let package = Package(
         // bound is MachOKit's own.
         .package(
             url: "https://github.com/p-x9/swift-fileio.git",
-            from: "0.13.0"
+            from: "0.16.1"
         ),
         // `Mutex` from OSToolbox, the lock of every cache and registry here and
         // of the test support: the standard library's needs macOS 15,

@@ -148,7 +148,7 @@ extension DependencyClosure where MachO == MachOFile {
         // and closures over one root are built from several threads.
         let rootDyldCache = root._cachedFullCache
         var rootCacheSearchPaths: [DependencySearchPath] = []
-        if rootDyldCache == nil, root.isLoadedFromDyldCache, let mainCacheFileURL = Self.mainCacheFileURL(ofCacheFileAt: root.url) {
+        if rootDyldCache == nil, root.isLoadedFromDyldCache, let rootFileURL = root.url, let mainCacheFileURL = Self.mainCacheFileURL(ofCacheFileAt: rootFileURL) {
             rootCacheSearchPaths.append(.dyldSharedCache(path: mainCacheFileURL.path))
         }
         let locator = FileDependencyLocator(

@@ -31,7 +31,7 @@
 | 镜像 | 一个槽位装着什么 | 怎么判断「不是指针」 |
 |---|---|---|
 | 独立文件 | 复用 `machO.cached.fixupPointers`（整文件的链式指针表，随 `MachOFile` 常驻、与别的使用方共享）；rebase 给本镜像偏移，bind 给符号名、addend 和来源库。没有链式 fixup 的旧文件查 `MachOFile` 上由 opcode 流建的两张表（`dyldInfoRebaseTargetsByFileOffset`、`dyldInfoBindsByFileOffset`），不用 MachOKit 的 `rebases` 与 `bindingSymbols`：它们把重复次数逐项展开，几个字节的 2^40 次就会吃光内存（2026-12-26 体检第 8 条） | 表里没有这一格 |
-| `MH_FILESET` 及子镜像 | 按本镜像数据段的文件偏移区间调用外层 fileset 的 `pointers(inFileRange:in:)` 分页解码 chained fixups（绝不展开外层百万级 `fixupPointers`）；地址落在本镜像段内给本镜像偏移，否则给 fileset 内的未滑动地址；外层容器自身在 `Storage` 中跳过 RTTI 扫描 | 页区间内没有 fixup 记录 |
+| `MH_FILESET` 及子镜像 | 按本镜像数据段的文件偏移区间调用外层 fileset 的 `pointers(inFileRange:in:)` 分页解码 chained fixups（绝不展开外层百万级 `fixupPointers`），槽位由 `ChainedFixupSlotOffsets` 从 MachOKit 给的 VM 偏移换算回文件偏移；地址落在本镜像段内给本镜像偏移，否则给 fileset 内的未滑动地址；外层容器自身在 `Storage` 中跳过 RTTI 扫描 | 页区间内没有 fixup 记录 |
 | dyld shared cache 里的文件 | 逐槽 `DyldCache.resolveOptionalRebase(at:)`，不经带记忆的 `resolveRebase(fileOffset:)`（那会把每个槽都记进字典）；地址落在本镜像段里给本镜像偏移，否则给 cache 里的未滑动地址 | 值在 `[-2^31, 2^31)` 之内 |
 | 进程内镜像 | 直接读内存，用 `InProcessContext.addressMask` 去掉签名与 tag | 同上 |
 
