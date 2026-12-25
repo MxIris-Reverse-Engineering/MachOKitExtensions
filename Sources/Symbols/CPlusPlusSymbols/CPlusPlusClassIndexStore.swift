@@ -151,7 +151,7 @@ public final class CPlusPlusClassIndexStore: Sendable {
             return nil
         }
         guard storage.providerGeneration < generation else { return storage }
-        cache.remove(for: machO)
+        cache.removeFinishedEntry(for: machO) { $0.providerGeneration < generation }
         return cache.storage(in: machO) { machO in
             IndexedImage(machO).map { image in
                 let locator = locators.locator(for: image, dependencySearchPaths: [])
@@ -649,15 +649,24 @@ final class ClassResolver {
     /// is its own base, but a malformed binary's type information can say
     /// so, and walking each base's bases down to the depth limit grew as the
     /// base count to the 16th power. A diamond, where a base is reached by
-    /// two chains, is walked on each.
+    /// two chains, is walked on each: the subobjects are different ones. Type
+    /// information that lists one base over and over makes as many chains
+    /// without any class meeting itself, so the walk ends at
+    /// ``maximumSubobjectCount``.
     func subobjects(of handle: ClassHandle) -> [(offset: Int, className: String, handle: ClassHandle?)] {
-        subobjects(of: handle, at: 0, depth: 0, rootPrimaryTable: record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 }, classesOnChain: [handle])
+        var subobjects: [(offset: Int, className: String, handle: ClassHandle?)] = []
+        appendSubobjects(of: handle, at: 0, depth: 0, rootPrimaryTable: record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 }, classesOnChain: [handle], to: &subobjects)
+        return subobjects
     }
 
-    private func subobjects(of handle: ClassHandle, at classOffset: Int, depth: Int, rootPrimaryTable: VirtualTableRecord?, classesOnChain: Set<ClassHandle>) -> [(offset: Int, className: String, handle: ClassHandle?)] {
-        guard depth < 16, let record = record(of: handle) else { return [] }
-        var result: [(offset: Int, className: String, handle: ClassHandle?)] = []
+    /// More base subobjects than any class has: each takes eight bytes of an
+    /// object at least, unless it is empty.
+    private static let maximumSubobjectCount = 1 << 14
+
+    private func appendSubobjects(of handle: ClassHandle, at classOffset: Int, depth: Int, rootPrimaryTable: VirtualTableRecord?, classesOnChain: Set<ClassHandle>, to subobjects: inout [(offset: Int, className: String, handle: ClassHandle?)]) {
+        guard depth < 16, let record = record(of: handle) else { return }
         for (baseIndex, base) in record.bases.enumerated() {
+            guard subobjects.count < Self.maximumSubobjectCount else { return }
             let baseHandle = locator.locate(base.reference, from: handle.image).map { ClassHandle(image: $0.image, typeInfoOffset: $0.offset) }
             let subobjectOffset: Int
             if base.isVirtual {
@@ -667,14 +676,15 @@ final class ClassResolver {
                 }
                 subobjectOffset = Int(virtualBaseOffset)
             } else {
-                subobjectOffset = classOffset + base.offset
+                // Wrapping: a malformed binary can place a virtual base
+                // anywhere, and its bases further on.
+                subobjectOffset = classOffset &+ base.offset
             }
-            result.append((subobjectOffset, record.value.bases[baseIndex].qualifiedName, baseHandle))
+            subobjects.append((subobjectOffset, record.value.bases[baseIndex].qualifiedName, baseHandle))
             if let baseHandle, !classesOnChain.contains(baseHandle) {
-                result += subobjects(of: baseHandle, at: subobjectOffset, depth: depth + 1, rootPrimaryTable: rootPrimaryTable, classesOnChain: classesOnChain.union([baseHandle]))
+                appendSubobjects(of: baseHandle, at: subobjectOffset, depth: depth + 1, rootPrimaryTable: rootPrimaryTable, classesOnChain: classesOnChain.union([baseHandle]), to: &subobjects)
             }
         }
-        return result
     }
 
     private func functionSymbol(at offset: Int, in image: IndexedImage) -> CPlusPlusSymbol? {

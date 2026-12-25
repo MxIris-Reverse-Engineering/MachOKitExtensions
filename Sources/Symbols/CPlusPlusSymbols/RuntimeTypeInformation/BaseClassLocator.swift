@@ -63,7 +63,7 @@ final class BaseClassLocator: Sendable {
         case .boundSymbol(let name, let installName):
             let loadNames = installName.map { [$0] } ?? image.dependencyInstallNames
             for loadName in loadNames {
-                if let definition = definition(of: name, inLibraryNamed: loadName, depth: 0) {
+                if let definition = definition(of: name, inLibraryNamed: loadName) {
                     return definition
                 }
             }
@@ -189,28 +189,47 @@ final class BaseClassLocator: Sendable {
         }
     }
 
+    /// A symbol looked for in a library, on the way through re-exports.
+    private struct ReexportSearch: Hashable {
+        let symbolName: String
+        let libraryPath: String
+    }
+
     /// The image a standalone file's bind to `symbolName` from `loadName`
     /// reaches, following re-exports.
-    private func definition(of symbolName: String, inLibraryNamed loadName: String, depth: Int) -> (image: IndexedImage, offset: Int)? {
+    private func definition(of symbolName: String, inLibraryNamed loadName: String) -> (image: IndexedImage, offset: Int)? {
+        var depthsBySearch: [ReexportSearch: Int] = [:]
+        return definition(of: symbolName, inLibraryNamed: loadName, depth: 0, depthsBySearch: &depthsBySearch)
+    }
+
+    /// `depthsBySearch` keeps how far down each library was searched. One
+    /// met again no closer to the start has nothing new to give: a library
+    /// may list the same re-export many times, or re-export itself.
+    private func definition(of symbolName: String, inLibraryNamed loadName: String, depth: Int, depthsBySearch: inout [ReexportSearch: Int]) -> (image: IndexedImage, offset: Int)? {
         guard depth <= Self.maximumReexportDepth, let fileLocator, let library = fileLocator.locate(loadName: loadName) else {
             return nil
         }
+        let search = ReexportSearch(symbolName: symbolName, libraryPath: library.url.path)
+        if let searchedDepth = depthsBySearch[search], searchedDepth <= depth {
+            return nil
+        }
+        depthsBySearch[search] = depth
         // A library can re-export a symbol of another one by listing it in
         // its export trie, with the other library's ordinal and the name it
         // has there.
         if let exported = library.cached.exportTrie?.search(by: symbolName), exported.flags.contains(.reexport) {
-            guard let ordinal = exported.ordinal,
-                  let installName = IndexedImage.file(library).installName(forLibraryOrdinal: Int(ordinal)) else {
+            guard let ordinal = exported.ordinal.flatMap({ Int(exactly: $0) }),
+                  let installName = IndexedImage.file(library).installName(forLibraryOrdinal: ordinal) else {
                 return nil
             }
-            return definition(of: exported.importedName.flatMap { $0.isEmpty ? nil : $0 } ?? symbolName, inLibraryNamed: installName, depth: depth + 1)
+            return definition(of: exported.importedName.flatMap { $0.isEmpty ? nil : $0 } ?? symbolName, inLibraryNamed: installName, depth: depth + 1, depthsBySearch: &depthsBySearch)
         }
         if let symbol = CPlusPlusSymbolIndexStore.shared.symbol(named: symbolName, in: library) {
             return (.file(library), symbol.offset)
         }
         // Or re-export a whole library.
         for reexportedName in IndexedImage.file(library).reexportedInstallNames {
-            if let definition = definition(of: symbolName, inLibraryNamed: reexportedName, depth: depth + 1) {
+            if let definition = definition(of: symbolName, inLibraryNamed: reexportedName, depth: depth + 1, depthsBySearch: &depthsBySearch) {
                 return definition
             }
         }
