@@ -485,6 +485,8 @@ let package = Package(
                 "MachOPointers",
                 "MachOReading",
                 "MachOResolving",
+                "MachOKitExtensions",
+                "MachOKit",
             ]
         ),
         .testTarget(
@@ -509,6 +511,7 @@ let package = Package(
             name: "MachOSymbolsTests",
             dependencies: [
                 "MachOFixtureSupport",
+                "MachOAddressResolution",
                 "MachOSymbols",
                 "MachOResolving",
                 "MachOKitExtensions",
