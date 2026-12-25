@@ -60,9 +60,29 @@ struct FarJumpTrampolineTests {
         ("an argument is set before a slot is loaded by its label", [0xD280_0001, 0xD503_201F, 0x5800_0102, 0xD61F_0040]),
         // mov x1, #0 / adrp x16 / add x16, x16, #8 / br x16
         ("an argument is set before an island's jump", [0xD280_0001, 0x9000_0010, 0x9100_2210, 0xD61F_0200]),
+        // The same with an address for the argument: `return handler.function(&handler)`.
+        // adrp x0 / add x0, x0, #16 / ldr x1, [x0, #8] / br x1
+        ("an argument is the address the slot is loaded from", [0x9000_0000, 0x9100_4000, 0xF940_0401, 0xD61F_0020]),
+        // adrp x0 / adrp x16 / ldr x16, [x16, #8] / br x16
+        ("an argument is an address of its own", [0x9000_0000, 0x9000_0010, 0xF940_0610, 0xD61F_0200]),
+        // adrp x0 / adrp x16 / add x16, x16, #8 / br x16
+        ("an argument is an address before an island's jump", [0x9000_0000, 0x9000_0010, 0x9100_2210, 0xD61F_0200]),
     ] as [(String, [UInt32])])
     func isNone(_ description: String, words: [UInt32]) {
         #expect(ARM64Trampoline(words: words, at: 0x1_B812_7720) == nil, "\(description)")
+    }
+
+    /// Addresses in registers that carry no argument are the trampoline's
+    /// own: the pointer an arm64e stub signs with, or the scratch register a
+    /// forwarding function goes through.
+    @Test("a scratch register is no argument", arguments: [
+        // adrp x17 / add x17, x17, #16 / ldr x16, [x17] / braa x16, x17
+        ("an arm64e stub", [0x9000_0011, 0x9100_4231, 0xF940_0230, 0xD71F_0A11], 0x1_B812_7010),
+        // adrp x8 / ldr x8, [x8, #8] / br x8
+        ("a function that forwards through a pointer", [0x9000_0008, 0xF940_0508, 0xD61F_0100, 0xD503_201F], 0x1_B812_7008),
+    ] as [(String, [UInt32], UInt64)])
+    func loadsItsTarget(_ description: String, words: [UInt32], slotAddress: UInt64) {
+        #expect(ARM64Trampoline(words: words, at: 0x1_B812_7720) == .slotLoad(slotAddress: slotAddress), "\(description)")
     }
 
     private static let archivedIOSCache = DyldSharedCachePath.iOS("27.0")

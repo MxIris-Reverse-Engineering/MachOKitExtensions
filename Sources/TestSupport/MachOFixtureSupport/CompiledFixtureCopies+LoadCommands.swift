@@ -40,6 +40,57 @@ extension CompiledFixtureCopies {
         bytes.append(contentsOf: opcodes)
     }
 
+    /// Appends `trie` to the file and makes it its export trie.
+    package static func replaceExportTrie(with trie: [UInt8], in bytes: inout Data) throws {
+        // Where each command keeps the trie's file offset; its size follows.
+        let offsetFieldByCommand: [UInt32: Int] = [0x8000_0033: 8, 0x22: 40, 0x8000_0022: 40]
+        guard let (field, commandOffset) = loadCommands(in: bytes).lazy.compactMap({ command in offsetFieldByCommand[command.command].map { ($0, command.offset) } }).first else {
+            throw Failure(description: "no export trie")
+        }
+        write(UInt32(bytes.count), at: commandOffset + field, in: &bytes)
+        write(UInt32(trie.count), at: commandOffset + field + 4, in: &bytes)
+        bytes.append(contentsOf: trie)
+    }
+
+    /// An export trie of one symbol, whose node holds `terminal`: its flags
+    /// and what they call for.
+    package static func exportTrie(exporting name: String, terminal: [UInt8]) -> [UInt8] {
+        let edge = [0, 1] + Array(name.utf8) + [0]
+        return edge + [UInt8(edge.count + 1)] + unsignedLEB128(UInt64(terminal.count)) + terminal + [0]
+    }
+
+    /// Adds `commands` after the file's load commands; the library has to be
+    /// linked with a header pad that has room for them.
+    package static func appendLoadCommands(_ commands: [[UInt8]], in bytes: inout Data) {
+        func loadUInt32(at offset: Int) -> UInt32 {
+            bytes[offset ..< offset + 4].withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+        }
+        let commandCount = loadUInt32(at: 16)
+        let commandsSize = loadUInt32(at: 20)
+        let addedBytes = commands.flatMap { $0 }
+        let end = 32 + Int(commandsSize)
+        bytes.replaceSubrange(end ..< end + addedBytes.count, with: addedBytes)
+        write(commandCount + UInt32(commands.count), at: 16, in: &bytes)
+        write(commandsSize + UInt32(addedBytes.count), at: 20, in: &bytes)
+    }
+
+    /// A universal file whose only slice is the thin file at `library`, so
+    /// that the slice does not start where the file does.
+    package static func universalFile(ofSlice library: URL) throws -> URL {
+        let slice = try Data(contentsOf: library)
+        let sliceStart = 0x4000
+        var bytes = Data(count: sliceStart)
+        // fat_header and one fat_arch, big-endian; the CPU is the slice's.
+        let cpu = slice[4 ..< 12].withUnsafeBytes { ($0.loadUnaligned(as: UInt32.self), $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self)) }
+        for (index, field) in [0xCAFE_BABE, 1, cpu.0, cpu.1, UInt32(sliceStart), UInt32(slice.count), 14].enumerated() {
+            withUnsafeBytes(of: field.bigEndian) { bytes.replaceSubrange(index * 4 ..< index * 4 + 4, with: $0) }
+        }
+        bytes.append(slice)
+        let file = try FixtureTemporaryDirectory.makeDirectory(named: "UniversalFixture").appendingPathComponent(library.lastPathComponent)
+        try bytes.write(to: file)
+        return file
+    }
+
     /// `value` as fixup opcodes spell a number.
     package static func unsignedLEB128(_ value: UInt64) -> [UInt8] {
         var encoded: [UInt8] = []

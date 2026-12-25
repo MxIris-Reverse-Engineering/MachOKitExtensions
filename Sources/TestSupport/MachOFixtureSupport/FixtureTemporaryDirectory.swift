@@ -6,7 +6,7 @@ import Foundation
 /// It is removed when the process exits. A process that crashes or is killed
 /// leaves its own behind, so the first use in a process also removes those
 /// whose process is gone.
-enum FixtureTemporaryDirectory {
+package enum FixtureTemporaryDirectory {
     private static let namePrefix = "MachOFixtureSupport-"
 
     static let url: URL = {
@@ -24,7 +24,7 @@ enum FixtureTemporaryDirectory {
     }()
 
     /// A new directory in it.
-    static func makeDirectory(named name: String) throws -> URL {
+    package static func makeDirectory(named name: String) throws -> URL {
         let directory = url.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
