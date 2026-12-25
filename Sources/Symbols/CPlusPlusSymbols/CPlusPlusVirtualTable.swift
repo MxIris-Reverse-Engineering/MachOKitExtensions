@@ -101,8 +101,8 @@ extension CPlusPlusVirtualFunction {
 
     /// The base class function a slot overrides or inherits.
     public struct BaseFunction: Hashable, Sendable {
-        /// The nearest base whose table names the slot, or the primary base
-        /// when none does.
+        /// The nearest base whose table names the slot, or the nearest with a
+        /// table when none does.
         public let className: String
 
         public let name: CPlusPlusSymbolName?
