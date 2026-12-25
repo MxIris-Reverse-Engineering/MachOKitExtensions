@@ -68,13 +68,15 @@
 
 `FixtureCompiler.shared.dynamicLibrary(named:language:source:arguments:)` 把源码编成 `lib<名字>.dylib`，install name 是 `@rpath/lib<名字>.dylib`，返回它的 URL；`executable(named:language:source:arguments:)` 编成名为 `<名字>` 的主可执行文件。两者都有收 `sourceFiles: [FixtureSourceFile]` 的版本，把几个文件一起编：每个文件按给定的名字写出，驱动按扩展名读它，所以 C 库里可以带一个汇编文件（`.s`）。只给一段源码时，文件名是 `<名字>.<语言的扩展名>`。
 
-- **每份请求只编一次**：名字、语言、产物种类、源文件、参数都相同就返回同一个文件；失败的结果也留着，下次原样抛出同一个 `FixtureCompilationError`（带命令、退出码和编译器写到 stderr 的全部内容）。所有构建共用一把锁（OSToolbox 的 `Mutex`：用法与标准库的一样，但没有系统版本限制——标准库的要 macOS 15，`OSAllocatedUnfairLock` 要 macOS 13，本包下限是 macOS 10.15），编译次数少，串行无妨。产物目录与退出时清理用两个全局 `let`，模块里没有 `@unchecked Sendable` 与 `nonisolated(unsafe)`。
-- **产物位置**：进程的临时目录下 `MachOFixtureSupport-<pid>-<UUID>/<序号>-<名字>/`，每份一个目录；进程退出时由 `atexit` 删掉。`productsDirectory` 给出根目录。
+- **每份请求只编一次**：名字、语言、产物种类、源文件、参数都相同就返回同一个文件；失败的结果也留着，下次原样抛出同一个 `FixtureCompilationError`（带命令、退出码和编译器写到 stderr 的全部内容）。所有构建共用一把锁（OSToolbox 的 `Mutex`：用法与标准库的一样，但没有系统版本限制——标准库的要 macOS 15，`OSAllocatedUnfairLock` 要 macOS 13，本包下限是 macOS 10.15），编译次数少，串行无妨。模块里没有 `@unchecked Sendable` 与 `nonisolated(unsafe)`。
+- **产物位置**：系统临时目录下 `MachOFixtureSupport-<pid>-<UUID>/<序号>-<名字>/`，每份一个目录。`productsDirectory` 给出根目录。
+- **用完不留东西**（`FixtureTemporaryDirectory`）：每个进程只有上面这一个根目录，产物、`CompiledFixtureCopies` 的副本、`LinkedDyldSharedCache` 的链接都在里面，进程退出时由 `atexit` 整个删掉。崩溃或被停掉的进程删不了自己的，所以每个进程第一次用到它时，顺手清掉进程号已经不在的那些。改写时抛错的副本当场删除。
+- **编译器自己也会留东西**：clang 一次编几种架构时，每个源文件在临时目录里留一个空目录 `<源文件名>-<6 位十六进制>`。起工具时把环境变量 `TMPDIR` 指到根目录下的 `Tools/`，随根目录一起删。这只对看 `TMPDIR` 的工具有用：Foundation 的 `temporaryDirectory` 与 `NSTemporaryDirectory()` 总是给系统那个目录，测试自己建的临时文件不能靠换 `TMPDIR` 收拾，要自己删。
 - **库之间互相链接**：在参数里写 `-L <另一个库的目录> -l<它的名字>`。要找到被链接的库，测试显式给搜索路径（`DependencySearchPath.machOFile(path:)`），不依赖两者放在同一目录。
 - **去掉本地符号**：用链接参数 `-Wl,-x`，效果与原来的 `strip -x` 相同，隐藏可见性的符号不进符号表。
 - Swift 库用 `swiftc -emit-library -module-name <名字>`，只有一个文件、没有 `main` 时加 `-parse-as-library`；Swift 可执行文件用 `swiftc -emit-executable`，顶层代码就是入口。
 - 架构、优化级别、部署目标都由参数给（`-arch x86_64`、`-O`、`-target arm64-apple-macos14`），编译器不另加。
-- **改写副本（`CompiledFixtureCopies`）**：产物是共用的缓存，改写要先复制一份。`patchedCopy(of:patch:)` 把产物复制进自己的临时目录，交给 `patch` 改字节（同时给一个改写前读出的 `MachOFile`，好找各个结构的文件偏移），`strippedCopy(of:)` 复制后跑 `strip -x`；`write(_:at:in:)` 按小端写 32 位或 64 位的值。每份副本换一个新的 `LC_UUID`：按镜像的缓存按 UUID 认文件，副本与原库同 UUID 时，并行的测试会串用对方建好的索引。改写过代码的副本要重新签名才能加载，这里只管当文件读。它原在 MachOSwiftSection 的 `SwiftSectionFixtureSupport`，2026-12-04 搬来，好让本包的测试也能造畸形二进制（代码库体检那批修复）。
+- **改写副本（`CompiledFixtureCopies`）**：产物是共用的缓存，改写要先复制一份。`patchedCopy(of:patch:)` 把产物复制进根目录下一个自己的目录，交给 `patch` 改字节（同时给一个改写前读出的 `MachOFile`，好找各个结构的文件偏移），`strippedCopy(of:)` 复制后跑 `strip -x`；`write(_:at:in:)` 按小端写 32 位或 64 位的值。每份副本换一个新的 `LC_UUID`：按镜像的缓存按 UUID 认文件，副本与原库同 UUID 时，并行的测试会串用对方建好的索引。改写过代码的副本要重新签名才能加载，这里只管当文件读。它原在 MachOSwiftSection 的 `SwiftSectionFixtureSupport`，2026-12-04 搬来，好让本包的测试也能造畸形二进制（代码库体检那批修复）。
 - 链接后还要改写字节、重新签名再加载的用法（MachOSwiftSection 交叉引用测试的 `CompiledFixture.load` 的 `rewrite`）仍在那边。
 - 只在 macOS 上编译（依赖 `Process` 与 `xcrun`）。
 

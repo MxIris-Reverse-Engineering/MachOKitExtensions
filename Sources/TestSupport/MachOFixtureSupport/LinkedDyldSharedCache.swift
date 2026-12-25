@@ -43,10 +43,19 @@ public enum LinkedDyldSharedCache {
 
     /// The main file of a linked copy, in a directory of its own.
     private static func makeLinkedCopy(of archivedCache: DyldSharedCachePath, symbolFile: SymbolFile) throws -> URL {
-        let fileManager = FileManager.default
-        let directoryURL = fileManager.temporaryDirectory.appendingPathComponent("LinkedDyldSharedCache-\(UUID().uuidString)", isDirectory: true)
-        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let directoryURL = try FixtureTemporaryDirectory.makeDirectory(named: "LinkedDyldSharedCache")
+        do {
+            return try linkFiles(of: archivedCache, symbolFile: symbolFile, into: directoryURL)
+        } catch {
+            try? FileManager.default.removeItem(at: directoryURL)
+            throw error
+        }
+    }
 
+    /// Links the files of `archivedCache` into `directoryURL` and returns the
+    /// main one's link.
+    private static func linkFiles(of archivedCache: DyldSharedCachePath, symbolFile: SymbolFile, into directoryURL: URL) throws -> URL {
+        let fileManager = FileManager.default
         let mainFileName = archivedCache.url.lastPathComponent
         let symbolFileName = mainFileName + ".symbols"
         for fileURL in try fileManager.contentsOfDirectory(at: archivedCache.url.deletingLastPathComponent(), includingPropertiesForKeys: nil) {

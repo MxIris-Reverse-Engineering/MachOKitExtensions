@@ -8,6 +8,9 @@ import MachOKit
 /// rewritten copy is for reading as a file; one whose code changed would
 /// need signing again before it loads.
 ///
+/// A copy is there until the process exits, as the library is: whoever opened
+/// it may still read it. One whose rewriting throws is removed at once.
+///
 /// Each copy gets an `LC_UUID` of its own. Per-image caches key a file on
 /// its UUID (`SharedCacheKey`), and a copy keeping the original's read
 /// whichever indexes the other had built first: a stripped copy's type index
@@ -28,24 +31,24 @@ public enum CompiledFixtureCopies {
     /// them the names of the mangled-name helpers and the `…MXX` symbols
     /// naming anonymous contexts, which an optimized OS binary does not keep.
     public static func strippedCopy(of library: URL) throws -> URL {
-        let copy = try copy(of: library)
-        try run("/usr/bin/xcrun", arguments: ["strip", "-x", copy.path])
-        var bytes = try Data(contentsOf: copy)
-        try replaceUUID(in: &bytes)
-        try bytes.write(to: copy)
-        return copy
+        try copy(of: library) { copy in
+            try run("/usr/bin/xcrun", arguments: ["strip", "-x", copy.path])
+            var bytes = try Data(contentsOf: copy)
+            try replaceUUID(in: &bytes)
+            try bytes.write(to: copy)
+        }
     }
 
     /// A copy of `library` whose bytes `patch` rewrites, handed the copy as
     /// a file read before the rewrite: a malformed binary a compiler does
     /// not produce.
     public static func patchedCopy(of library: URL, patch: (inout Data, MachOFile) throws -> Void) throws -> URL {
-        let copy = try copy(of: library)
-        var bytes = try Data(contentsOf: copy)
-        try patch(&bytes, try MachOFile(url: copy))
-        try replaceUUID(in: &bytes)
-        try bytes.write(to: copy)
-        return copy
+        try copy(of: library) { copy in
+            var bytes = try Data(contentsOf: copy)
+            try patch(&bytes, try MachOFile(url: copy))
+            try replaceUUID(in: &bytes)
+            try bytes.write(to: copy)
+        }
     }
 
     /// Writes a fresh UUID into the `LC_UUID` command of the thin 64-bit
@@ -97,18 +100,24 @@ public enum CompiledFixtureCopies {
         }
     }
 
-    private static func copy(of library: URL) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CompiledFixtureCopies-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let copy = directory.appendingPathComponent(library.lastPathComponent)
-        try FileManager.default.copyItem(at: library, to: copy)
-        return copy
+    private static func copy(of library: URL, rewriting rewrite: (URL) throws -> Void) throws -> URL {
+        let directory = try FixtureTemporaryDirectory.makeDirectory(named: "CompiledFixtureCopies")
+        do {
+            let copy = directory.appendingPathComponent(library.lastPathComponent)
+            try FileManager.default.copyItem(at: library, to: copy)
+            try rewrite(copy)
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
     }
 
     private static func run(_ executablePath: String, arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        process.environment = try FixtureTemporaryDirectory.toolEnvironment()
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
