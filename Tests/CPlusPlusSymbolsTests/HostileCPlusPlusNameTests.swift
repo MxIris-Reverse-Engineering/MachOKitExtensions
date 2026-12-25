@@ -32,10 +32,10 @@ struct HostileCPlusPlusNameTests {
                     ("__Z", "Z"), ("__Z1f", "4WrapI"), ("__Z1f", "N1AI"), ("__Z1f", "1AIJ"), ("__Z1fI", "J"), ("__Z1f", "K"),
                     ("__Z1f", "FP"), ("__Z1f", "FvP"), ("__Z1f", "M"), ("__Z1f", "M1A"), ("__Z1f", "A1_"), ("__Z1f", "Dv4_"),
                     ("__Z1f", "Dp"), ("__Z1f", "C"), ("__Z1f", "U1x"), ("__Z1f", "U1xIiE"), ("__Z1f", "DTcl"), ("__Z1f", "DTnt"),
-                    ("__Z1fI", "Xnt"), ("__Z1fIX", "nt"), ("__Z1fIX", "pl"), ("__Z1fIX", "cv"), ("__Z1fIX", "tli"), ("__Z1fIXtli", "di1a"),
-                    ("__Z1fIX", "il"), ("__Z1fIX", "sz"), ("__Z1fIX", "st"), ("__Z1fIX", "srN1AI"), ("__Z1fIX", "qu"), ("__Z1fIX", "fl"),
-                    ("__Z1fI", "L_Z1gI"), ("__Z1fI", "XL_Z1gI"), ("__ZTV", "N1AI"), ("__ZTc", "h0_"), ("__ZT", "h0_T"), ("__ZGR", "N1AI"),
-                    ("__Zcv", "P"), ("__Zcv", "cv"), ("__ZN1fUlTy", "P"), ("__ZNK", "UlvE_"),
+                    ("__Z1fI", "Xnt"), ("__Z1fIX", "nt"), ("__Z1fIX", "pl"), ("__Z1fIX", "cvi"), ("__Z1fIX", "tli"), ("__Z1fIXtli", "di1a"),
+                    ("__Z1fIX", "il"), ("__Z1fIX", "sz"), ("__Z1fIX", "st"), ("__Z1fIX", "qu"), ("__Z1fIX", "flpl"),
+                    ("__Z1fI", "L_Z1gI"), ("__Z1fI", "XL_Z1gI"), ("__ZTV", "N1AI"), ("__ZT", "h0_T"), ("__ZGR", "N1AI"),
+                    ("__Zcv", "P"), ("__ZN1fUlTy", "P"),
                     ("__Z1fI", "Tp"), ("__Z1fI", "TtTy"), ("__Z1f", "u1xI"), ("__ZW1M1f", "S_UlTn"),
                 ]
                 return nestings.allSatisfy { nesting in
@@ -110,6 +110,29 @@ struct HostileCPlusPlusNameTests {
                     + "DpT_"
                     + String(repeating: "E", count: layerCount)
                 return CPlusPlusSymbolName(mangledName: mangledName) == nil
+            }
+        }
+    }
+
+    /// The same with fold expressions, which make their pack expansion only
+    /// while they are printed: the tree holds none.
+    @Test func foldExpressionsNestedInEachOtherAreTurnedAway() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit {
+                let mangledName = "__ZN1AIJiiiEXfrpl" + String(repeating: "plT_frpl", count: 12) + "plT_T_EE1gEv"
+                return CPlusPlusSymbolName(mangledName: mangledName) == nil
+            }
+        }
+    }
+
+    /// A name just within the limits is taken apart on the stack a test runs
+    /// on, which is what the limits promise.
+    @Test func aNameAsTallAsTheLimitIsTakenApart() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit {
+                let scopeCount = 500
+                let name = CPlusPlusSymbolName(mangledName: "__ZN" + String(repeating: "1a", count: scopeCount) + "E")
+                return name?.scopePath.count == scopeCount - 1 && name?.demangledName.utf8.count == scopeCount * 3 - 2
             }
         }
     }

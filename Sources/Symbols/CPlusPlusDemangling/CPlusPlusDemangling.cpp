@@ -585,6 +585,7 @@ struct CPlusPlusDemangler {
     std::unordered_map<const Node *, TreeMeasure> measureByNode;
     size_t referencedTypeSize = 0;
     bool hasForwardReferences = false;
+    bool hasPackExpansion = false;
 
     CachedText demangledName;
     CachedText baseName;
@@ -605,9 +606,10 @@ struct CPlusPlusDemangler {
         constructorOrDestructorVariant = -1;
         referencedTypes.clear();
         remainingWalkSteps = 0;
-        measureByNode.clear();
+        clearMeasures();
         referencedTypeSize = 0;
         hasForwardReferences = false;
+        hasPackExpansion = false;
         demangledName.clear();
         baseName.clear();
         templateArguments.clear();
@@ -857,6 +859,32 @@ struct CPlusPlusDemangler {
         return __builtin_add_overflow(first, second, &sum) ? std::numeric_limits<size_t>::max() : sum;
     }
 
+    /// Forgets the last name's measures. Clearing a hash table goes through
+    /// all its buckets, and it never gives one up: after one name of a
+    /// million nodes, every name parsed since would pay for them.
+    void clearMeasures() {
+        constexpr size_t keptBucketCount = 1024;
+        if (measureByNode.bucket_count() > keptBucketCount) {
+            measureByNode = {};
+        } else {
+            measureByNode.clear();
+        }
+    }
+
+    /// Whether printing `node` prints what is under it once per element of a
+    /// parameter pack. A fold expression and `sizeof...` make the expansion
+    /// only while they print.
+    static bool expandsPack(const Node *node) {
+        switch (node->getKind()) {
+        case Node::KParameterPackExpansion:
+        case Node::KFoldExpr:
+        case Node::KSizeofParamPackExpr:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     /// Whether the tree under `root` stays within `maximumTreeHeight` and
     /// `sizeLimit`, measured without recursing: the point is to turn a tree
     /// away before anything recursive walks it. A node the tree shares is
@@ -874,11 +902,11 @@ struct CPlusPlusDemangler {
     /// is printed. A name with either is printed once here, which few names
     /// pay for.
     bool canBeTakenApart(const Node *root, size_t sizeLimit) {
-        measureByNode.clear();
+        clearMeasures();
         std::unordered_set<const Node *> references;
         std::vector<const Node *> treeRoots{root};
         size_t totalHeight = 0;
-        bool hasPackExpansion = false;
+        hasPackExpansion = false;
         // A node, and whether its children are measured already.
         std::vector<std::pair<const Node *, bool>> pending;
         while (!treeRoots.empty()) {
@@ -917,7 +945,7 @@ struct CPlusPlusDemangler {
                 if (measure.height > maximumTreeHeight || measure.printedSize > sizeLimit) {
                     return false;
                 }
-                hasPackExpansion = hasPackExpansion || node->getKind() == Node::KParameterPackExpansion;
+                hasPackExpansion = hasPackExpansion || expandsPack(node);
                 measureByNode[node] = measure;
             }
             totalHeight += measureByNode[treeRoot].height;
@@ -1007,13 +1035,14 @@ struct CPlusPlusDemangler {
     }
 
     /// Whether the referenced types stay within `sizeLimit` spelled out. The
-    /// measure of a type does not count what a forward template reference in
-    /// it leads to, so with one in the name they are spelled out here.
+    /// measure of a type counts neither what a forward template reference in
+    /// it leads to nor the repeats of a pack expansion, so with one in the
+    /// name they are spelled out here.
     bool referencedTypesStayWithin(size_t sizeLimit) const {
         if (referencedTypeSize > sizeLimit) {
             return false;
         }
-        if (!hasForwardReferences) {
+        if (!hasForwardReferences && !hasPackExpansion) {
             return true;
         }
         size_t printedSize = 0;
