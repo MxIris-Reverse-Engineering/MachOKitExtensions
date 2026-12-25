@@ -60,8 +60,9 @@ public final class SupplementalSymbolProviderRegistry: Sendable {
         providers.withLock { $0.map(\.identifier) }
     }
 
-    /// Every provider's symbols for `machO`, in registration order.
-    func supplementalSymbols(for machO: MachOFile) -> [SupplementalSymbol] {
+    /// Every provider's symbols for `machO`, in registration order — those at
+    /// addresses the image names itself included.
+    public func supplementalSymbols(for machO: MachOFile) -> [SupplementalSymbol] {
         // Asked outside the lock: a provider reads files, and may sweep an
         // image itself.
         let registeredProviders = providers.withLock { $0 }
