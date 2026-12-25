@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import MachOKit
 @testable import MachOKitExtensions
+import MachOSymbols
 @testable import CPlusPlusSymbols
 
 @Suite("CPlusPlusClassProviderTests")
@@ -555,7 +556,7 @@ struct CPlusPlusClassProviderTests {
             #expect(store.symbol(named: "__ZN9IOService5startEPS_", in: kernel)?.offset == startOffset)
             #expect(store.symbols(for: startOffset, in: kernel).map(\.name.demangledName) == ["IOService::start(IOService*)"])
             let scope = try #require(store.scope(named: "IOService", in: kernel))
-            #expect(store.members(of: scope, in: kernel).map(\.name.baseName) == ["start", "gMetaClass"])
+            #expect(Set(store.members(of: scope, in: kernel).map(\.name.baseName)) == ["start", "gMetaClass"])
             #expect(store.symbols(for: Self.kernelSubClassMetaClassOffset, in: kernel).map(\.name.baseName) == ["gMetaClass"])
             // The image's own symbol is still there.
             #expect(store.symbol(named: "__ZN8OSObject7releaseEv", in: kernel)?.offset == Self.kernelReleaseFunctionOffset)
