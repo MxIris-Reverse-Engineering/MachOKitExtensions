@@ -51,3 +51,38 @@
 - **发现**：`UnmappedLocalSymbolDirectory` 按「cache UUID + 路径」记住第一次的结果。同一进程核对过之后，`.symbols` 被截断或换成别的，再新开一个 `FullDyldCache` 会直接打开坏文件。
 - **为什么不修**：cache 的每个文件都以映射方式读，读的途中被改写本来就没有保证，不只是这一个文件；每次重新核对要为四千多个镜像各多一次文件访问。
 - **复审条件**：出现长期运行、又会在运行中替换 cache 文件的宿主。
+
+## A7 — 冻结模块里 7 处只在构造输入或内核文件上触发的崩溃与卡死（2026-12-26 代码库体检第 11 条，正确性类）
+
+- **裁决**：在本包不修（2026-12-26，用户批准）。
+- **发现**：都在 `Sources/Analysis/` 下，各处的触发输入见[当轮报告](../Reviews/CodebaseAudits/CodebaseAudit20261226.md)第 11 条。
+  - `MachOCodeReferences/Images/CodeImageSet.swift:208`：两个地址重叠的畸形文件，建 `Range` 时 trap。
+  - `Scanning/ImageFunctionTable.swift:110,113,130`、`Symbolication/AddressPlace.swift:65,205,208`：节地址 ≥ 2^63 时 trap，正常的内核文件就满足。
+  - `Scanning/ImageFunctionTable.swift:119-131`：桩节只按同样来自文件的段大小封顶，两个一起改大就绕过。
+  - `Images/CodeImage.swift:218-222`：最后一个名字没有结尾 NUL 时读出映射。
+  - `MachODisassembly/FunctionDisassembler.swift:130,137,176`：每条指令线性查一遍数据区间。
+  - `Scanning/RenamedReexportIndex.swift:109-118`：先扫标签再去重，工作量是二次方。
+  - `Memory/FileCrossReferenceMemory.swift:205`：地址回绕被放行，最多越读 7 字节。
+- **为什么不修**：两个模块冻结、计划 4.0.0 删除；RuntimeViewer 已改用 swift-disassembler 里的分叉副本，本包这份只剩 MachOObjCSection 的 `ObjCCodeReferences` 依赖，而它没有使用者。第 3、5、6、7 处在副本里还在，应到 swift-disassembler 修。
+- **复审条件**：4.0.0 决定保留这两个模块，或又有下游开始用它们。
+
+## A8 — fileset 子镜像的相对偏移不做跨段换算（2026-12-26 代码库体检，正确性类）
+
+- **裁决**：不改行为，只改正注释（2026-12-26，用户批准）。
+- **发现**：`Sources/Core/MachOKitExtensions/Cached/SegmentFileMapping.swift:97-98` 对 fileset（kernelcache）子镜像直接把相对偏移加到文件偏移上，不像独立文件那样跨 BSS 空洞换算。注释的理由是「不是相对头部的文件偏移」，这对 dyld shared cache 成立，对 fileset 不成立：子镜像的读偏移与段的 `fileoff` 都从外层文件的起点算。
+- **为什么不修**：有意的选择，`CrossSegmentRelativePointerTests.machOImageAndFilesetChildKeepDirectOffsetArithmetic` 钉住了它；现在没有下游在 kernelcache 的子镜像上读跨段相对指针。
+- **复审条件**：有下游在 kernelcache 的子镜像上读 Swift 或 ObjC 元数据。
+
+## A9 — `SymbolIndexStore.symbols(at:)` 不滤掉按原始地址登记的行（2026-12-26 代码库体检，正确性类）
+
+- **裁决**：不修（2026-12-26，用户批准）。
+- **发现**：`Sources/Symbols/MachOSymbols/SymbolIndexStore.swift:171-178` 直接返回这个偏移下的全部行，其中可能有按原始虚拟地址登记的另一个符号；`CPlusPlusSymbolIndexStore.symbols(for:)` 则按规范化偏移滤过。
+- **为什么不修**：双份登记是有意的（见 [SymbolIndex.md](SymbolIndex.md)）。正常动态库、主程序与 cache 都不会撞，只有 `.o` 文件的段布局会；六个下游仓库都没有直接用这个 store。照搬 `canonicalOffset == offset` 的过滤还会丢掉同名多处定义里较早的那处。
+- **复审条件**：有下游用它按偏移查 `.o` 文件。
+
+## A10 — 进程内符号化跟 GOT 桩时不查槽是否已映射（2026-12-04 代码库体检待确认第 11 条，2026-12-26 复查）
+
+- **裁决**：不修（2026-12-26，用户批准）。
+- **发现**：`Sources/Analysis/MachOCodeReferences/Symbolication/AddressPlace.swift:140` 的 `.slotLoad` 分支直接读槽，扫描器的同一步先查 `isMapped`。
+- **为什么不修**：要在系统 cache 的可执行映射里、镜像之间的空隙中恰好有桩形状的字节，且槽地址没映射，造不出这样的输入；模块已冻结（见 A7）。
+- **复审条件**：出现对应的崩溃报告。
