@@ -192,7 +192,10 @@ final class BaseClassLocator: Sendable {
     /// A symbol looked for in a library, on the way through re-exports.
     private struct ReexportSearch: Hashable {
         let symbolName: String
-        let libraryPath: String
+        /// Not the file's path: every library of a dyld shared cache subcache
+        /// lies in one file, and libc++ re-exports its `std::exception` from
+        /// a neighbour there.
+        let library: MachOTargetIdentifier
     }
 
     /// The image a standalone file's bind to `symbolName` from `loadName`
@@ -209,7 +212,7 @@ final class BaseClassLocator: Sendable {
         guard depth <= Self.maximumReexportDepth, let fileLocator, let library = fileLocator.locate(loadName: loadName) else {
             return nil
         }
-        let search = ReexportSearch(symbolName: symbolName, libraryPath: library.url.path)
+        let search = ReexportSearch(symbolName: symbolName, library: library.identifier)
         if let searchedDepth = depthsBySearch[search], searchedDepth <= depth {
             return nil
         }
