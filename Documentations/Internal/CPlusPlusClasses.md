@@ -30,7 +30,7 @@
 
 | 镜像 | 一个槽位装着什么 | 怎么判断「不是指针」 |
 |---|---|---|
-| 独立文件 | 复用 `machO.cached.fixupPointers`（整文件的链式指针表，随 `MachOFile` 常驻、与别的使用方共享）；rebase 给本镜像偏移，bind 给符号名、addend 和来源库。没有链式 fixup 的旧文件读 `rebases` 与 `bindingSymbols`（opcode） | 表里没有这一格 |
+| 独立文件 | 复用 `machO.cached.fixupPointers`（整文件的链式指针表，随 `MachOFile` 常驻、与别的使用方共享）；rebase 给本镜像偏移，bind 给符号名、addend 和来源库。没有链式 fixup 的旧文件查 `MachOFile` 上由 opcode 流建的两张表（`dyldInfoRebaseTargetsByFileOffset`、`dyldInfoBindsByFileOffset`），不用 MachOKit 的 `rebases` 与 `bindingSymbols`：它们把重复次数逐项展开，几个字节的 2^40 次就会吃光内存（2026-12-26 体检第 8 条） | 表里没有这一格 |
 | `MH_FILESET` 及子镜像 | 按本镜像数据段的文件偏移区间调用外层 fileset 的 `pointers(inFileRange:in:)` 分页解码 chained fixups（绝不展开外层百万级 `fixupPointers`）；地址落在本镜像段内给本镜像偏移，否则给 fileset 内的未滑动地址；外层容器自身在 `Storage` 中跳过 RTTI 扫描 | 页区间内没有 fixup 记录 |
 | dyld shared cache 里的文件 | 逐槽 `DyldCache.resolveOptionalRebase(at:)`，不经带记忆的 `resolveRebase(fileOffset:)`（那会把每个槽都记进字典）；地址落在本镜像段里给本镜像偏移，否则给 cache 里的未滑动地址 | 值在 `[-2^31, 2^31)` 之内 |
 | 进程内镜像 | 直接读内存，用 `InProcessContext.addressMask` 去掉签名与 tag | 同上 |
@@ -73,7 +73,7 @@
 | 进程内 | `dladdr` 找到地址所在的已加载镜像 |
 | `MH_FILESET` 子镜像 | 同一个 fileset 内由 `FilesetImageLocator` 按全部子镜像非 `__LINKEDIT` 段建二分索引查找归属镜像，并经 `SymbolValueOffsetConverter` 换算偏移；同 fileset 内所有子镜像在 `LocatorCache` 中按外层 `fileset.identifier` 共享单一 `BaseClassLocator`（移走最后一个活跃子镜像或外层 fileset 时自动释放） |
 | cache 里的文件 | 同一个 cache 里找。代码地址用 `CacheImageLocator`（按各镜像 `__TEXT` 的起点二分，每个 cache 一个）。typeinfo 这样的数据地址不能这么找：cache 把各镜像的数据段集中放在文本之后，按起点找会落到不相干的镜像（实测把 libc++ 的 typeinfo 归到了 `libobjcMsgSend11.dylib`）。所以先核对候选镜像的段范围，对不上再沿根镜像的依赖逐个打开核对（最多 512 个，按 cache 镜像清单的 install name 找到各自的文本起点） |
-| 独立文件 | `FileDependencyLocator` 按 bind 来源库的 install name 找。库的导出表里这个符号若标着 re-export，就按条目里的库序号与原名到那个库里找（macOS 27 的 libc++ 就这样逐个符号转出 libc++abi 的 `std::exception`，它没有 `LC_REEXPORT_DYLIB`）；不是 re-export 又没有定义，再跟着 `LC_REEXPORT_DYLIB` 整库转出往下找。最多 4 层。flat 或 weak 查找的 bind 没有来源库，按根镜像的依赖顺序逐个找 |
+| 独立文件 | `FileDependencyLocator` 按 bind 来源库的 install name 找。库的导出表里这个符号若标着 re-export，就按条目里的库序号与原名到那个库里找（macOS 27 的 libc++ 就这样逐个符号转出 libc++abi 的 `std::exception`，它没有 `LC_REEXPORT_DYLIB`）；不是 re-export 又没有定义，再跟着 `LC_REEXPORT_DYLIB` 整库转出往下找。最多 4 层；一次查找里同一个库只搜一遍（更靠近起点时才重搜），库把自己再导出一百遍也不会逐层相乘。flat 或 weak 查找的 bind 没有来源库，按根镜像的依赖顺序逐个找 |
 
 ## 外部类提供者扩展点（`CPlusPlusClassProviderRegistry`）
 
@@ -107,6 +107,14 @@
 - **JavaScriptCore 没有类**：WebKit 编译时关了 RTTI（`-fno-rtti`），所以普查用 Espresso；JavaScriptCore 只留在逐槽对照测试里。
 - **TSTables（iWork 14.5，arm64 切片）**：611 个类（167 个没有 `__ZTI` 符号）、606 张表、12,518 个槽位；6,676 个自己有名，1,520 个经基类补名（TSTables 自己的基类与 TSPersistence 的 `google::protobuf::Message`，另有 `std::exception` 子类的 2 个析构槽经 libc++abi），4,322 个无名。建索引 2.2 秒，补名 1.1 秒。资料在 Ultra 的 `/Volumes/Repositories/Private/Personal/App/OpenNumbers/Dumps/macOS/14.5/Frameworks`，公司那台在 `/Volumes/RE/iWork/macOS/14.5/Frameworks`（两边 UUID 相同），用 `CPLUSPLUS_CLASS_CENSUS_FRAMEWORKS` 指定。
 - **补名补不上的主要原因**：类自己引入的虚函数没有基类可借；基类那一格本身也没名字（`Message` 的析构函数在 TSPersistence 里同样只剩 `<redacted function N>`）；纯虚槽位不算名字。
+
+## 类型信息不可信
+
+基类表来自二进制，畸形的可以让展开没有尽头（`HostileClassHierarchyTests`、`SelfReferentialBaseClassTests`）：
+
+- 基类链上已有的类不再展开（2026-12-04 代码库体检第 4 条）；深度最多 16。
+- 没有环也会爆炸：每层把同一个基类列四遍，16 层就有 4^15 条路。所以一个类最多列 16,384 个基类子对象，真实的类远到不了（2026-12-26 代码库体检第 9 条）。
+- 虚基类的偏移是虚表里的任意 64 位数，相加用回绕加法；再导出条目的库序号装不进 `Int` 时当作找不到。
 
 ## 已知局限
 

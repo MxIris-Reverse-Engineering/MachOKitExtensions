@@ -2,10 +2,10 @@ import Foundation
 import MachOKit
 
 extension DyldCache {
+    /// How far this cache file's region starts past the main cache's. Wraps
+    /// for a malformed one that starts before it.
     public var fileStartOffset: UInt64 {
-        numericCast(
-            header.sharedRegionStart - mainCacheHeader.sharedRegionStart
-        )
+        header.sharedRegionStart &- mainCacheHeader.sharedRegionStart
     }
 }
 

@@ -9,7 +9,8 @@ public protocol SharedCacheEvicting: AnyObject, Sendable {
     /// Whether a finished entry exists for `key`. A build in flight does not
     /// count.
     func containsEntry(for key: SharedCacheKey) -> Bool
-    /// Drops the finished entry for `key`, if any.
+    /// Drops the entry for `key`, if any; one still being built is not
+    /// installed once it is done.
     func removeEntry(for key: SharedCacheKey)
     /// The keys with a finished entry.
     var entryKeys: [SharedCacheKey] { get }

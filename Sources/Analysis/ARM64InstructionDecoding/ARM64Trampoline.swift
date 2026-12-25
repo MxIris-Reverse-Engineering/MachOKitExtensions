@@ -64,14 +64,17 @@
         // A far jump's distance is kept apart from the addresses: a number is
         // neither a place to jump to nor one to load from. One left over is
         // no distance: the code sets an argument on its way, and is a
-        // function of its own rather than a trampoline.
+        // function of its own rather than a trampoline. So does code that
+        // leaves an address in an argument register it does not jump through:
+        // `return handler.function(&handler)`.
         var registerValues: [Int: UInt64] = [:]
         var distances: [Int: UInt64] = [:]
         var loadedSlot: (register: Int, slotAddress: UInt64)?
         for (index, word) in instructions.enumerated() {
             let instructionAddress = address &+ UInt64(index * 4)
             if let loadedSlot {
-                guard let branch = ARM64InstructionWord.registerBranch(word), !branch.isCall, branch.target == loadedSlot.register, distances.isEmpty else { return nil }
+                guard let branch = ARM64InstructionWord.registerBranch(word), !branch.isCall, branch.target == loadedSlot.register, distances.isEmpty,
+                      !Self.setsArgument(registerValues, jumpingThrough: branch.target) else { return nil }
                 self = .slotLoad(slotAddress: loadedSlot.slotAddress)
                 return
             }
@@ -88,7 +91,8 @@
             } else if let literal = ARM64InstructionWord.loadLiteral(word, at: instructionAddress) {
                 loadedSlot = (literal.destination, literal.slotAddress)
             } else if let branch = ARM64InstructionWord.registerBranch(word), !branch.isCall {
-                guard let target = registerValues[branch.target], distances.isEmpty else { return nil }
+                guard let target = registerValues[branch.target], distances.isEmpty,
+                      !Self.setsArgument(registerValues, jumpingThrough: branch.target) else { return nil }
                 self = .computed(target: target)
                 return
             } else if let distance = ARM64InstructionWord.moveWide(word), !distance.keepsOtherBits {
@@ -104,6 +108,12 @@
             }
         }
         return nil
+    }
+
+    /// Whether an argument register, `x0` to `x7`, other than the one the
+    /// code jumps through is left holding an address the code made.
+    private static func setsArgument(_ registerValues: [Int: UInt64], jumpingThrough register: Int) -> Bool {
+        registerValues.keys.contains { $0 <= 7 && $0 != register }
     }
 
     /// `add xd, xn, xm{, lsl #shift}` and `sub xd, xn, xm{, lsl #shift}` on

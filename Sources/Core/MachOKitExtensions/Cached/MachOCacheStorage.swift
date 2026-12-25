@@ -28,6 +28,8 @@ final class MachOCacheStorage<Base: MachORepresentable>: Sendable {
 
         var segmentFileMappings: CacheSlot<[SegmentFileMapping]> = .notComputed
 
+        var segmentAddressMap: CacheSlot<SegmentAddressMap> = .notComputed
+
         // MARK: - Legacy fixups
 
         /// The slots `MachOFile`'s LC_DYLD_INFO(_ONLY) bind streams bind, by

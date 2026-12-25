@@ -474,17 +474,22 @@ let package = Package(
             name: "MachOKitExtensionsTests",
             dependencies: [
                 "MachOFixtureSupport",
+                "MachOReading",
                 "MachOKitExtensions",
                 "MachOKit",
+                .product(name: "MachOKitC", package: "MachOKit"),
                 "MachOSymbols",
             ]
         ),
         .testTarget(
             name: "MachOPointersTests",
             dependencies: [
+                "MachOFixtureSupport",
                 "MachOPointers",
                 "MachOReading",
                 "MachOResolving",
+                "MachOKitExtensions",
+                "MachOKit",
             ]
         ),
         .testTarget(
@@ -509,6 +514,7 @@ let package = Package(
             name: "MachOSymbolsTests",
             dependencies: [
                 "MachOFixtureSupport",
+                "MachOAddressResolution",
                 "MachOSymbols",
                 "MachOResolving",
                 "MachOKitExtensions",

@@ -52,7 +52,10 @@ public enum MachOTargetIdentifier: Hashable {
 extension MachOFile {
     public func resolveOffset(at address: UInt64) -> Int {
         if let offset = fileOffset(of: address) {
-            return offset.cast()
+            // By its bits: a malformed segment places an address past every
+            // `Int`, and the offset below zero that makes is one no read
+            // takes.
+            return Int(truncatingIfNeeded: offset)
         } else {
             return Int(bitPattern: UInt(truncatingIfNeeded: stripPointerTags(of: address)))
         }
@@ -133,7 +136,7 @@ extension MachOFile: MachORepresentableWithCache, @unchecked @retroactive Sendab
 
     public var startOffset: Int {
         if let cache {
-            headerStartOffsetInCache + cache.fileStartOffset.cast()
+            headerStartOffsetInCache &+ Int(truncatingIfNeeded: cache.fileStartOffset)
         } else {
             headerStartOffset
         }
@@ -181,54 +184,11 @@ extension MachORepresentableWithCache {
         } else if let cache {
             return cache.mainCacheHeader.sharedRegionStart &+ unsignedOffset
         } else {
-            if let machOFile = asMachOFile {
-                if machOFile.is64Bit {
-                    let segments = machOFile.segments64
-                    if offset >= 0 {
-                        for segment in segments {
-                            let fileStart = segment.unsignedFileOffset
-                            let fileSize = segment.unsignedFileSize
-                            if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
-                                return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
-                            }
-                        }
-                    }
-                    // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
-                    // SymbolValueOffsetConverter retains raw virtual addresses for BSS symbols
-                    // so they never collide with the next file-backed segment's file offsets.
-                    // Skip __PAGEZERO (vmaddr = 0, vmsize = 4 GiB, filesize = 0) so out-of-file
-                    // offsets on 64-bit executables still fall through to preferredLoadAddress + offset.
-                    for segment in segments where segment.segmentName != "__PAGEZERO" && segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
-                        let virtualStart = segment.unsignedVirtualMemoryAddress
-                        if unsignedOffset >= virtualStart {
-                            let delta = unsignedOffset - virtualStart
-                            if delta >= segment.unsignedFileSize, delta < segment.unsignedVirtualMemorySize {
-                                return unsignedOffset
-                            }
-                        }
-                    }
-                } else {
-                    let segments = machOFile.segments32
-                    if offset >= 0 {
-                        for segment in segments {
-                            let fileStart = segment.unsignedFileOffset
-                            let fileSize = segment.unsignedFileSize
-                            if unsignedOffset >= fileStart, unsignedOffset - fileStart < fileSize {
-                                return segment.unsignedVirtualMemoryAddress &+ (unsignedOffset - fileStart)
-                            }
-                        }
-                    }
-                    for segment in segments where segment.segmentName != "__PAGEZERO" && segment.unsignedVirtualMemorySize > segment.unsignedFileSize {
-                        let virtualStart = segment.unsignedVirtualMemoryAddress
-                        if unsignedOffset >= virtualStart {
-                            let delta = unsignedOffset - virtualStart
-                            if delta >= segment.unsignedFileSize, delta < segment.unsignedVirtualMemorySize {
-                                return unsignedOffset
-                            }
-                        }
-                    }
-                }
+            if let address = asMachOFile?.cached.segmentAddressMap.address(forOffset: offset) {
+                return address
             }
+            // Neither in the file nor zero-filled: that far from the start of
+            // the image.
             return (preferredLoadAddress ?? 0) &+ unsignedOffset
         }
     }

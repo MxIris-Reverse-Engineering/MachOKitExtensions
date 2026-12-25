@@ -63,13 +63,14 @@ routing 有四个要求，正好是各个 store 在采集里不同的地方：�
 - 从真机缓存文件读出的镜像，接着采 `MachOFile.unmappedLocalSymbols`——缓存另外存着的真名：iOS 15 起在旁边的 `.symbols` 文件，更早的在主缓存文件末尾。它们都是本地符号、走与 `LC_SYMTAB` 相同的规则，与 `LC_SYMTAB` 里还有名字的条目从不重叠，覆盖每一个被抹的地址（iOS 15.4、26.0 上核对过）。缺 `.symbols`、UUID 对不上或文件被截断时没有这一趟，被抹的函数就只剩边界。进程内的镜像没有这一趟：`.symbols` 不映射进进程。
 - 从文件读出的镜像还会问一遍 `SupplementalSymbolProviderRegistry` 里登记的提供者（例如 MachOKernelCache 从 KDK 的 dSYM 取内核符号），把它们给的名字并进来。两条规则：镜像自己已有名字的地址不补；补的名字**先于**镜像自己的登记——一个名字的偏移取最后一次出现，两个目标文件里同名的 static 函数分属两处地址时，镜像自己的那处不能被挤掉。提供者要在读第一个镜像之前登记，已经建好的索引不会重建。进程内的镜像不问。
 - 调试条目（STABS）只占行：名字还没有行时建一个占位行，此后不改它的偏移、不登记到任何偏移。行序因此跟着调试映射走，也就是源码顺序。
-- 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件与 fileset 子镜像里落盘字节是文件偏移，zerofill BSS 尾部保留原始虚拟地址以免与紧随其后的文件段碰撞；高半区内核 bit-63 地址按 `UInt64(bitPattern:)` 匹配段表；cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
+- 文件的符号值是虚拟地址，经 `SymbolValueOffsetConverter` 换成规范化偏移（独立文件与 fileset 子镜像里落盘字节是文件偏移，zerofill BSS 尾部保留原始虚拟地址，因为它在文件里没有字节；高半区内核 bit-63 地址按 `UInt64(bitPattern:)` 匹配段表；cache 里的镜像是「地址 − 共享区起点」）；行同时登记在原始值与规范化偏移下。进程内镜像两者相等。
+- **登记与换回地址用同一张表**：`SegmentAddressMap`（MachOKitExtensions 模块，`machOFile.cached.segmentAddressMap`）同时管「符号值 → 偏移」「地址 → 文件偏移」「偏移 → 地址」，`SymbolValueOffsetConverter`、`address(forOffset:)`、`ImageAddressSpace` 与 C++ 类索引都查它。`__TEXT` 在 0 的动态库里，BSS 变量的地址同时也是一个合法的文件偏移，而且通常正好落进 `__LINKEDIT`（它在文件里紧跟着 `__DATA`，起点就是 `__DATA` 的零填充部分在内存里开始的地方）。这时按 BSS 变量算：没有符号和指针会指进 `__LINKEDIT`，它的表由 load command 里的偏移去读。3.9.0 到 3.12.1 先按文件偏移匹配，这类变量的地址因此显示错（2026-12-26 代码库体检第 1 条，`ZeroFillSymbolAddressTests`）。剩下的歧义：那个偏移上另有带内容的段时仍按文件偏移算。默认链接出的动态库里没有这种段；动态库的 dSYM 有（`__DWARF` 有内容，别的段都没有），目前没有下游这样读它。
 - fileset 子镜像的导出表偏移相对子镜像 `__TEXT` 起点（`preferredLoadAddress`），`SymbolSweep` 先加回 `__TEXT` 地址再经 `SymbolValueOffsetConverter` 归入规范化偏移。
 - 一个偏移可以有多行（别名、identical code folding），一行在一个偏移下只登记一次；判断不扫桶，靠「新铸的行号一定比已发出的都大」。
 - **同名多处定义**：链接后的镜像里 C 名字常常重名（不同目标文件里同名的 static 函数、`ltmp0`）。一个名字只有一行，偏移取最后一次出现，但每次出现的偏移都会登记这一行。所以不能用「行的偏移等于键」去判断一个键是不是规范化偏移——`.byOffsetWithSortedOffsets` 正是为此在登记时直接记下规范化偏移。
 - 导出表：每个条目都算「有导出信息」（不管 routing 收不收）；routing 收下的名字已有行就记导出位，没有行但有偏移就铸一行，铸不出或没有偏移（re-export）就记进 name-only 集合。`SymbolExportFacts.isExported` 因此是三态：没有导出信息时答 `nil`。
 - `.sortedOffsetsOnly` 的表不建行、不存名字（已加载镜像那一路连 `String` 都不生成），只留升序去重的规范化偏移；偏移只取符号表，导出表一路不登记它（导出的符号本来也在符号表里）。
-- **已知问题（后续项）**：导出表一路给文件加的偏移起点是 `machO.startOffset`，对胖二进制的切片就是切片在胖文件里的起点（`/usr/bin/curl` 的 arm64e 切片是 278528），而符号表一路算出的是切片内偏移。只影响「只在导出表、不在符号表」的名字铸出的新行。
+- **导出表的偏移也经段表换算**：导出树从镜像头算起。cache 镜像加上镜像头离共享区起点的距离；其余文件换成地址（加 `__TEXT` 的地址）再走与符号值相同的换算，所以胖二进制的切片不再多加切片在文件里的起点，跨过零填充内存的段也对得上。加法回绕，畸形导出树不会 trap（2026-12-26 代码库体检第 10 条，`UniversalSliceExportTests`）。只影响「只在导出表、不在符号表」的名字铸出的新行。
 
 ## C/C++ store（`SymbolIndexStore`）
 

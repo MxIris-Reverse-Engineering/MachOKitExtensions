@@ -40,7 +40,9 @@ extension MachOFile {
     public func cacheAndFileOffset(fromStart offset: UInt64) -> (DyldCache, UInt64)? {
         guard let cache else { return nil }
         return cacheAndFileOffset(
-            for: cache.mainCacheHeader.sharedRegionStart + offset
+            // An offset past the top of the address space wraps to an address
+            // no cache file holds.
+            for: cache.mainCacheHeader.sharedRegionStart &+ offset
         )
     }
 
@@ -76,7 +78,10 @@ extension MachOFile {
         }
 
         if let (cache, _offset) = resolveCacheStartOffsetIfNeeded(offset: offset), let resolved = cache.resolveOptionalRebase(at: _offset) {
-            let result = resolved - cache.mainCacheHeader.sharedRegionStart
+            // A mapping without slide information answers with the word as it
+            // is stored. One below the shared region is no pointer.
+            let (result, isBelowRegion) = resolved.subtractingReportingOverflow(cache.mainCacheHeader.sharedRegionStart)
+            guard !isBelowRegion else { return nil }
             cached.storage.memoize(result, for: fileOffset, in: \.resolvedRebaseTargetsByFileOffset)
             return result
         }
@@ -119,10 +124,22 @@ extension MachOFile {
         return nil
     }
 
+    /// The fields of the file's LC_DYLD_INFO(_ONLY) command.
+    private var dyldInfoLayout: dyld_info_command? {
+        (loadCommands.info(of: LoadCommand.dyldInfo) ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
+    }
+
+    /// Whether the file holds an opcode stream the LC_DYLD_INFO(_ONLY)
+    /// command places at `offset`. Asked before MachOKit reads the stream,
+    /// which stops the process on one that lies outside.
+    private func holdsDyldInfoStream(at offset: UInt32, size: UInt32) -> Bool {
+        UInt64(headerStartOffset) + UInt64(offset) + UInt64(size) <= UInt64(fileBytes.count)
+    }
+
     // Built once per `MachOFile` instance and kept in its cache storage, so
     // threads that resolve rebases in a fresh file together all read the
     // index the first of them stored.
-    private var dyldInfoRebaseTargetsByFileOffset: [UInt64: UInt64] {
+    package var dyldInfoRebaseTargetsByFileOffset: [UInt64: UInt64] {
         cached.storage.memoized(\.dyldInfoRebaseTargetsByFileOffset) { makeDyldInfoRebaseTargetsByFileOffset() }
     }
 
@@ -138,78 +155,54 @@ extension MachOFile {
     // (`RebaseOpcodes::valid`): a slot before any segment is set, in a
     // segment the load commands do not have, or not wholly inside its
     // segment's file contents is never recorded, and a repeat run stops at
-    // the segment's end — a hostile 2^40 count would otherwise spin. Only a
+    // the segment's end — a hostile 2^40 count would otherwise spin. The
+    // stream also stops for good once it has gone through as many slots as
+    // the file has words (`DyldInfoSlotWalker`). Only a
     // `REBASE_TYPE_POINTER` slot is recorded, and no slot before a type is
     // set, which is dyld's initial state; the 32-bit text rebases of i386
     // are not pointers. A 32-bit file is not indexed, as for binds.
     private func makeDyldInfoRebaseTargetsByFileOffset() -> [UInt64: UInt64] {
-        guard is64Bit, let operations = rebaseOperations else { return [:] }
+        guard is64Bit, let layout = dyldInfoLayout, holdsDyldInfoStream(at: layout.rebase_off, size: layout.rebase_size),
+              let operations = rebaseOperations else { return [:] }
         // The load command's fields as they stand, not MachOKit's `Int`
         // accessors, which trap on a malformed binary's value of 2^63 or more.
         let segments = segments64
         guard let textSegment = segments.first(where: { $0.segmentName == "__TEXT" }) else { return [:] }
         let preferredLoadAddress = UInt64(textSegment.layout.vmaddr)
-        let segmentFileOffsets = segments.map { UInt64($0.layout.fileoff) }
-        let segmentFileSizes = segments.map { UInt64($0.layout.filesize) }
         let fileBytes = self.fileBytes
         let sliceStart = UInt64(headerStartOffset)
-        let pointerSize: UInt = 8
+        let pointerSize = DyldInfoSlotWalker.pointerSize
+        var walker = DyldInfoSlotWalker(segments: segments, fileSize: UInt64(fileBytes.count), sliceStart: sliceStart)
         var targetsByFileOffset: [UInt64: UInt64] = [:]
         var rebaseType: RebaseType?
-        var segmentIndex: Int?
-        var segmentOffset: UInt = 0
-        // The file offset of the current slot, when the slot lies wholly
-        // inside its segment's file contents.
-        func currentSlotFileOffset() -> UInt64? {
-            guard let segmentIndex, segmentFileOffsets.indices.contains(segmentIndex) else { return nil }
-            let segmentFileSize = segmentFileSizes[segmentIndex]
-            guard segmentFileSize >= UInt64(pointerSize),
-                  UInt64(segmentOffset) <= segmentFileSize - UInt64(pointerSize)
-            else { return nil }
-            return segmentFileOffsets[segmentIndex] &+ UInt64(segmentOffset)
-        }
-        func recordCurrentSlot() {
-            guard rebaseType == .pointer, let slotFileOffset = currentSlotFileOffset() else { return }
-            // The slot's bytes in the mapping, which a load command lying
-            // about the segment's file offset may place past the file.
-            guard case (let position, false) = sliceStart.addingReportingOverflow(slotFileOffset),
-                  case (let end, false) = position.addingReportingOverflow(UInt64(pointerSize)),
-                  end <= UInt64(fileBytes.count)
-            else { return }
-            let stored = fileBytes.loadUnaligned(fromByteOffset: Int(position), as: UInt64.self)
+        func record(slotFileOffset: UInt64) {
+            guard rebaseType == .pointer else { return }
+            // Inside the file: the walker hands over no other slot.
+            let stored = fileBytes.loadUnaligned(fromByteOffset: Int(sliceStart + slotFileOffset), as: UInt64.self)
             // A null slot rebases to nothing, as a chained one does.
             guard stored != 0 else { return }
             targetsByFileOffset[slotFileOffset] = stored &- preferredLoadAddress
         }
-        // Records `count` slots `stride` bytes apart from the current one,
-        // stopping at the segment's end.
-        func recordSlots(count: UInt, advancingBy stride: UInt) {
-            for _ in 0 ..< count {
-                guard currentSlotFileOffset() != nil else { break }
-                recordCurrentSlot()
-                segmentOffset &+= stride
-            }
-        }
         operationLoop: for operation in operations {
+            guard !walker.isExhausted else { break }
             switch operation {
             case .set_type_imm(let type):
                 rebaseType = type
             case .set_segment_and_offset_uleb(let segment, let offset):
-                segmentIndex = segment
-                segmentOffset = offset
+                walker.segmentIndex = segment
+                walker.segmentOffset = offset
             case .add_addr_uleb(let offset):
                 // Negative deltas arrive as two's-complement ulebs; the
                 // wrapping addition reproduces dyld's pointer arithmetic.
-                segmentOffset &+= offset
+                walker.segmentOffset &+= offset
             case .add_addr_imm_scaled(let scale):
-                segmentOffset &+= scale &* pointerSize
+                walker.segmentOffset &+= scale &* pointerSize
             case .do_rebase_imm_times(let count), .do_rebase_uleb_times(let count):
-                recordSlots(count: count, advancingBy: pointerSize)
+                walker.visitSlots(count: count, advancingBy: pointerSize, record)
             case .do_rebase_add_addr_uleb(let offset):
-                recordCurrentSlot()
-                segmentOffset &+= pointerSize &+ offset
+                walker.visitSlot(advancingBy: pointerSize &+ offset, record)
             case .do_rebase_uleb_times_skipping_uleb(let count, let skip):
-                recordSlots(count: count, advancingBy: pointerSize &+ skip)
+                walker.visitSlots(count: count, advancingBy: pointerSize &+ skip, record)
             case .done:
                 // Only padding follows.
                 break operationLoop
@@ -314,20 +307,20 @@ extension MachOFile {
     }
 
     /// One slot an LC_DYLD_INFO(_ONLY) bind stream binds.
-    struct DyldInfoBind {
-        let symbolName: String
+    package struct DyldInfoBind {
+        package let symbolName: String
         /// The library ordinal in force for the slot: a dependency's index
         /// from 1, or one of the `BIND_SPECIAL_DYLIB_*` values from 0 down.
         /// `nil` for a weak bind, which dyld satisfies by name from whichever
         /// image defines the symbol first.
-        let libraryOrdinal: Int?
-        let addend: Int
+        package let libraryOrdinal: Int?
+        package let addend: Int
     }
 
     // Built once per `MachOFile` instance and kept in its cache storage, so
     // threads that look up binds in a fresh file together all read the index
     // the first of them stored.
-    private var dyldInfoBindsByFileOffset: [UInt64: DyldInfoBind] {
+    package var dyldInfoBindsByFileOffset: [UInt64: DyldInfoBind] {
         cached.storage.memoized(\.dyldInfoBindsByFileOffset) { makeDyldInfoBindsByFileOffset() }
     }
 
@@ -353,48 +346,36 @@ extension MachOFile {
     // the other two win a slot they share with it, which ld64 never writes:
     // a lazy slot holds a stub's import, which no other stream binds.
     private func makeDyldInfoBindsByFileOffset() -> [UInt64: DyldInfoBind] {
-        guard is64Bit else { return [:] }
-        let segmentFileOffsets = segments.map { UInt64($0.fileOffset) }
-        let segmentFileSizes = segments.map { UInt64($0.fileSize) }
-        let pointerSize: UInt = 8
+        guard is64Bit, let layout = dyldInfoLayout else { return [:] }
+        let segments = segments64
+        let pointerSize = DyldInfoSlotWalker.pointerSize
         var bindsByFileOffset: [UInt64: DyldInfoBind] = [:]
         let streams: [(operations: BindOperations, stream: DyldInfoBindStream)] = [
-            lazyBindOperations.map { ($0, .lazy) },
-            bindOperations.map { ($0, .normal) },
-            weakBindOperations.map { ($0, .weak) },
+            holdsDyldInfoStream(at: layout.lazy_bind_off, size: layout.lazy_bind_size) ? lazyBindOperations.map { ($0, .lazy) } : nil,
+            holdsDyldInfoStream(at: layout.bind_off, size: layout.bind_size) ? bindOperations.map { ($0, .normal) } : nil,
+            holdsDyldInfoStream(at: layout.weak_bind_off, size: layout.weak_bind_size) ? weakBindOperations.map { ($0, .weak) } : nil,
         ].compactMap { $0 }
         for (operations, stream) in streams {
             let isWeak = stream == .weak
             // The opcode stream is binary-supplied input (this library
             // analyzes arbitrary third-party files): the segment offset and
-            // the repeat count arrive as raw unvalidated ulebs, so every
-            // slot is bounds-checked against its segment's file size the
-            // way dyld bounds slots against the segment — a slot outside
-            // the segment is never recorded (a wrapped offset would claim
-            // an unrelated file offset), and walking past the segment end
-            // terminates a repeat run (a hostile 2^40 count would
-            // otherwise spin to OOM). The segment index itself is a 4-bit
-            // opcode immediate, so it only needs the range check.
-            var segmentIndex = 0
-            var segmentOffset: UInt = 0
+            // the repeat count arrive as raw unvalidated ulebs. The walker
+            // bounds them, as it does for the rebase stream.
+            var walker = DyldInfoSlotWalker(segments: segments, fileSize: UInt64(fileBytes.count), sliceStart: UInt64(headerStartOffset))
+            walker.segmentIndex = 0
             var symbolName: String?
             var libraryOrdinal = 0
             var addend = 0
-            func currentSlotIsWithinSegment() -> Bool {
-                guard segmentFileOffsets.indices.contains(segmentIndex) else { return false }
-                let segmentFileSize = segmentFileSizes[segmentIndex]
-                guard segmentFileSize >= UInt64(pointerSize) else { return false }
-                return UInt64(segmentOffset) <= segmentFileSize - UInt64(pointerSize)
-            }
-            func recordCurrentSlot() {
-                guard currentSlotIsWithinSegment(), let symbolName else { return }
-                bindsByFileOffset[segmentFileOffsets[segmentIndex] &+ UInt64(segmentOffset)] = DyldInfoBind(
+            func record(slotFileOffset: UInt64) {
+                guard let symbolName else { return }
+                bindsByFileOffset[slotFileOffset] = DyldInfoBind(
                     symbolName: symbolName,
                     libraryOrdinal: isWeak ? nil : libraryOrdinal,
                     addend: addend
                 )
             }
             operationLoop: for operation in operations {
+                guard !walker.isExhausted else { break }
                 switch operation {
                 case .set_symbol_trailing_flags_imm(_, let symbol):
                     symbolName = symbol
@@ -405,27 +386,20 @@ extension MachOFile {
                 case .set_addend_sleb(let value):
                     addend = value
                 case .set_segment_and_offset_uleb(let segment, let offset):
-                    segmentIndex = Int(segment)
-                    segmentOffset = offset
+                    walker.segmentIndex = Int(segment)
+                    walker.segmentOffset = offset
                 case .add_addr_uleb(let offset):
                     // Negative deltas arrive as two's-complement ulebs; the
                     // wrapping addition reproduces dyld's pointer arithmetic.
-                    segmentOffset &+= offset
+                    walker.segmentOffset &+= offset
                 case .do_bind:
-                    recordCurrentSlot()
-                    segmentOffset &+= pointerSize
+                    walker.visitSlot(advancingBy: pointerSize, record)
                 case .do_bind_add_addr_uleb(let offset):
-                    recordCurrentSlot()
-                    segmentOffset &+= pointerSize &+ offset
+                    walker.visitSlot(advancingBy: pointerSize &+ offset, record)
                 case .do_bind_add_addr_imm_scaled(let scale):
-                    recordCurrentSlot()
-                    segmentOffset &+= pointerSize &+ scale &* pointerSize
+                    walker.visitSlot(advancingBy: pointerSize &+ scale &* pointerSize, record)
                 case .do_bind_uleb_times_skipping_uleb(let count, let skip):
-                    for _ in 0 ..< count {
-                        guard currentSlotIsWithinSegment() else { break }
-                        recordCurrentSlot()
-                        segmentOffset &+= pointerSize &+ skip
-                    }
+                    walker.visitSlots(count: count, advancingBy: pointerSize &+ skip, record)
                 case .threaded:
                     // The arm64e pre-chained threaded format encodes slot
                     // targets differently; indexing it here would claim
@@ -437,8 +411,8 @@ extension MachOFile {
                     // read on its own from dyld's initial state
                     // (`getLazyBindingInfo`), so nothing of one reaches the next.
                     if stream == .lazy {
-                        segmentIndex = 0
-                        segmentOffset = 0
+                        walker.segmentIndex = 0
+                        walker.segmentOffset = 0
                         symbolName = nil
                         libraryOrdinal = 0
                         addend = 0

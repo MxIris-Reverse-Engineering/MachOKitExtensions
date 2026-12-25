@@ -29,7 +29,55 @@ struct MalformedPointerSlotsTests {
         }
     }
 
+    /// A file without chained fixups whose rebase opcodes repeat 2^40 times,
+    /// in a few bytes. Expanded into a list, as MachOKit's `rebases` is, they
+    /// filled the memory; read through the index the fixup lookups use, the
+    /// run ends with its segment. The watchdog is short for that reason.
+    @Test func aRebaseRunLongerThanItsSegmentEndsThere() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit(within: 4) {
+                MalformedPointerSlotsTests.slotsAreRead(replacing: .rebase, with: { dataSegment in
+                    [0x11, 0x20 | dataSegment, 0x00, 0x60] + CompiledFixtureCopies.unsignedLEB128(1 << 40) + [0x00]
+                })
+            }
+        }
+    }
+
+    @Test func aBindRunLongerThanItsSegmentEndsThere() async {
+        await #expect(processExitsWith: .success) {
+            ExitTestWatchdog.exit(within: 4) {
+                MalformedPointerSlotsTests.slotsAreRead(replacing: .bind, with: { dataSegment in
+                    [0x11, 0x40, 0x5F, 0x78, 0x00, 0x51, 0x70 | dataSegment, 0x00, 0xC0] + CompiledFixtureCopies.unsignedLEB128(1 << 40) + [0x00, 0x00]
+                })
+            }
+        }
+    }
+
     // MARK: - Helpers
+
+    /// Whether the slots of a small library are read once `opcodes`, handed
+    /// the index of its `__DATA` segment, stand in for its `stream`.
+    private static func slotsAreRead(replacing stream: CompiledFixtureCopies.DyldInfoStream, with opcodes: (UInt8) -> [UInt8]) -> Bool {
+        do {
+            let library = try FixtureCompiler.shared.dynamicLibrary(
+                named: "HostilePointerSlots",
+                language: .c,
+                source: """
+                int hostileSlotTarget = 1;
+                int *hostileSlotPointer = &hostileSlotTarget;
+                """,
+                arguments: ["-arch", "arm64", "-O1", "-Wl,-no_fixup_chains"]
+            )
+            let copy = try CompiledFixtureCopies.patchedCopy(of: library) { bytes, _ in
+                let dataSegment = try CompiledFixtureCopies.segmentIndex(named: "__DATA", in: bytes)
+                try CompiledFixtureCopies.replaceDyldInfoStream(stream, with: opcodes(dataSegment), in: &bytes)
+            }
+            _ = ImagePointerSlots(image: .file(try MachOFile(url: copy)))
+            return true
+        } catch {
+            return false
+        }
+    }
 
     private static func loadUInt32(at offset: Int, in bytes: Data) -> UInt32 {
         bytes[offset ..< offset + 4].withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }

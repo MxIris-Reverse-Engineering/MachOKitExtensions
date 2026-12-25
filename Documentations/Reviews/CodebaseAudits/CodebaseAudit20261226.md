@@ -277,6 +277,31 @@ R2、R6 为 0。
 | `SymbolIndexStore.swift:171-178`：`symbols(at:)` 可能混进按原始地址登记的符号 | 正常动态库、主程序与 cache 都不撞，只有 `.o` 文件会；六个下游都没有直接用这个 store | 有下游用它按偏移查 `.o` 文件 |
 | 上轮待确认第 11 条：`AddressPlace.swift:140` 读槽前不查映射 | 要在系统 cache 的镜像空隙里恰好有桩形状的字节，造不出输入；模块已冻结 | 出现对应的崩溃报告 |
 
+## 修复（2026-12-26 同日）
+
+第 1–10 条与待确认的第 12 条都已修，分两批，分支 `fix/codebase-audit-2026-12-26`；第 11 条按裁决 A7 不在本包修。先写复现测试并看到它在修复前失败，其中手工 cache、导出表、再导出序号这 6 个输入是在链接 3.12.1 产物的小探针上看到失败的，其余在测试里。没有单独看过失败的有：第 4 条（新接口，修复前没有可调的东西），以及审查中补上的折叠表达式、文件外的 opcode 流、只转发 `resolveRebase` 的包装类型。修完在 Ultra（macOS 27.2）上全量通过。每批都由没参与的 agent 审过，第一批两轮、第二批一轮。
+
+| 条 | 修法 | 回归测试 |
+|----|------|---------|
+| 1 | 四处段换算合成一份 `SegmentAddressMap`；同一个数既是 BSS 地址又落在 `__LINKEDIT` 时按 BSS 变量算 | `ZeroFillSymbolAddressTests` |
+| 2 | `Resolvable.valueOfNullPointer` 作为协议要求回答空指针；指向非 Optional 类型的空指针在进程内抛错 | `NullPointerResolutionTests` |
+| 3 | 新增 `resolveRebasedPointer(fileOffset:)`，答目标的未滑动地址，由段表换成文件偏移 | `LateSegmentPointerTests`、`KernelAddressSymbolTests` |
+| 4 | 新增带读取器的 `resolvedDirectOffset(from:in:)`，旧的标废弃 | `LateSegmentPointerTests` |
+| 5 | `x0`–`x7` 里留着代码算出的地址时不算跳板 | `FarJumpTrampolineTests` |
+| 6 | 驱逐连正在建的条目一起拿掉 | `EvictionDuringBuildTests` |
+| 7 | 限解析深度、树高、展开大小、遍历步数与引用类型合计；484,748 个真实名字的取舍与文本不变 | `HostileCPlusPlusNameTests` |
+| 8 | 两条 opcode 流共用有上限的 `DyldInfoSlotWalker`，C++ 类索引查同两张表；落在文件外的流不读 | `HostileDyldInfoStreamTests`、`MalformedPointerSlotsTests` |
+| 9 | 基类子对象数设上限；再导出查找按库记下搜过的深度 | `HostileClassHierarchyTests` |
+| 10 | 六处改用回绕加法或 `Int(exactly:)`；导出偏移经段换算，胖切片的已知问题一并修掉 | `UniversalSliceExportTests`、`HostileCacheHeaderTests`、`NegativeOffsetTests`、`HostileClassHierarchyTests` |
+| 12 | 低于共享区起点的字当作没有 rebase | `HostileCacheHeaderTests` |
+
+**剩下的**：
+
+- 第 1 条：BSS 地址与另一个带内容的段（自定义段、dSYM 的 `__DWARF`）的文件偏移相同时，仍按文件偏移算。
+- 第 6 条：被驱逐的构建接着跑时才开始建的别的 store 的条目，照样写回且没有认领者。
+- 下游要跟着改的（都在 MachOSwiftSection `next`）：`resolvedDirectOffset(from:)` 与 `resolveDirectOffset(from:)` 约 54 处改传读取器；`ThunkTypeNodeBuilder.typeNodeFromMetadataRecord` 把 `resolveRebase` 的答案直接当读取偏移。swift-disassembler 也有几处 `resolvedDirectOffset(from:)`。下游没有对着这批改动编译过。
+- 结构类发现（文档不符、异味、重复、死代码）除第 1 条顺带合并的段换算外都没动。
+
 ## 下一轮
 
 - 改动集从 `03eeee8` 起算；先看 3.12.1 对 `MachOFixtureSupport` 的改动。

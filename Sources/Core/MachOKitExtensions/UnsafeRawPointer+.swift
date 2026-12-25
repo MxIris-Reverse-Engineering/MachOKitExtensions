@@ -12,7 +12,9 @@ import MachOKit
 // }
 
 /// Thrown when a pointer is built from an address of zero.
-struct NullPointerError: Error {}
+package struct NullPointerError: Error {
+    package init() {}
+}
 
 // Deliberately not public. A public throwing `init(bitPattern:)` would shadow
 // the standard library's failable one in every module that imports this

@@ -19,8 +19,21 @@ public protocol RelativePointerProtocol<Pointee>: Sendable, Equatable {
 }
 
 extension RelativePointerProtocol {
+    /// The offset this pointer, stored at `offset`, leads to by its number
+    /// alone. Right within one segment; use ``resolveDirectOffset(from:in:)``
+    /// for a target that may lie in another one of a standalone file.
     public func resolveDirectOffset(from offset: Int) -> Int {
         return Int(offset) + Int(relativeOffset)
+    }
+
+    /// The offset in `machO` that this pointer, stored at `offset`, leads to.
+    ///
+    /// A relative pointer counts in memory. Where it leaves its segment for
+    /// one that follows zero-filled memory, the distance in the file is
+    /// another, which only the reader knows: ``resolveDirectOffset(from:)``
+    /// adds the number as it stands.
+    public func resolveDirectOffset(from offset: Int, in machO: some MachORepresentableWithCache & Readable) -> Int {
+        MachOContext(machO).advanceAddress(offset, by: Int(relativeOffset))
     }
 
     public func resolveDirectAddress<Context: ReadingContext>(at address: Context.Address, in context: Context) throws -> Context.Address {

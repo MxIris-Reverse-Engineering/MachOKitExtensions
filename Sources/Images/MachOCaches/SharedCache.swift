@@ -130,13 +130,24 @@ public final class SharedCache<Storage>: SharedCacheEvicting, Sendable {
     }
 
     /// Drops the cached entry for `machO`'s identifier so the next lookup
-    /// rebuilds from scratch. In-flight builds are left alone: their waiters
-    /// still need the promise to settle, and the next completed result
-    /// simply won't be re-installed because the in-flight marker has already
-    /// been removed by the time we check on the build path. Safe to call
-    /// even when no entry exists.
+    /// rebuilds from scratch. A build in flight goes on and hands its result
+    /// to its callers, but does not install it: its marker is gone when it
+    /// looks. Safe to call even when no entry exists.
     public func remove(for machO: some MachORepresentableWithCache) {
         removeEntry(for: SharedCacheKey(machO))
+    }
+
+    /// Drops the finished entry for `machO`'s identifier when it is one
+    /// `isOutdated` names, and leaves a build in flight alone: for a store
+    /// that found an outdated entry and is about to build it again, while
+    /// another caller may be doing the same.
+    public func removeFinishedEntry(for machO: some MachORepresentableWithCache, where isOutdated: (Storage) -> Bool) {
+        let key = SharedCacheKey(machO)
+        withStorageByKey { dict in
+            if case .completed(let storage) = dict[key], isOutdated(storage) {
+                dict.removeValue(forKey: key)
+            }
+        }
     }
 
     /// Drops every cached entry — for tests, or a long-lived process
@@ -159,11 +170,12 @@ public final class SharedCache<Storage>: SharedCacheEvicting, Sendable {
         }
     }
 
+    /// Drops the entry, a build in flight included. An eviction comes with
+    /// the last owner's claims, so an entry installed after it would have
+    /// nobody left to evict it.
     public func removeEntry(for key: SharedCacheKey) {
         withStorageByKey { dict in
-            if case .completed = dict[key] {
-                dict.removeValue(forKey: key)
-            }
+            _ = dict.removeValue(forKey: key)
         }
     }
 
@@ -223,8 +235,8 @@ public final class SharedCache<Storage>: SharedCacheEvicting, Sendable {
             let result = build()
             withStorageByKey { dict in
                 // Only publish back if our promise is still the in-flight
-                // marker. `removeAll()` could have cleared the dict
-                // mid-build, or `register(_:for:)` could have installed a
+                // marker. `removeAll()` or `removeEntry(for:)` could have
+                // taken it out mid-build, or `register(_:for:)` could have installed a
                 // finished entry over ours; in either case the dict is not
                 // ours to write — but our promise still has waiters
                 // attached, so we always call `fulfill(_:)` below.

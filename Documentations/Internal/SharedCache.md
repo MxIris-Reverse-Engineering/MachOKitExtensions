@@ -26,7 +26,7 @@
 
 ## 1. get-or-build（`SharedCache`）
 
-`storage(in:buildUsing:)` 是唯一的取值入口，三段式：锁内查字典，命中直接返回；有人在建就拿到它的 promise、出锁等；都没有就装一个 in-flight 标记、出锁跑构建闭包、回来在锁内写回并 fulfill 等待者。写回只在「标记还是自己的」时发生：`register(_:for:)` 或 `removeAll()` 可能在构建期间换掉了条目，那时构建者不写回，但仍把自己的结果交给已经在等它的人。构建返回 `nil` 不缓存，下一次重试（`MultiPayloadEnumDescriptorCache` 对非 Swift 读者就返回 `nil`）。
+`storage(in:buildUsing:)` 是唯一的取值入口，三段式：锁内查字典，命中直接返回；有人在建就拿到它的 promise、出锁等；都没有就装一个 in-flight 标记、出锁跑构建闭包、回来在锁内写回并 fulfill 等待者。写回只在「标记还是自己的」时发生：`register(_:for:)`、`removeAll()` 或驱逐（`removeEntry(for:)`）可能在构建期间换掉、拿走了条目，那时构建者不写回，但仍把自己的结果交给已经在等它的人。构建返回 `nil` 不缓存，下一次重试（`MultiPayloadEnumDescriptorCache` 对非 Swift 读者就返回 `nil`）。
 
 **构建闭包在调用点给，不在缓存里。** 缓存位于 MachOSwiftSection 的 ABI 模型之下，看不见 `MachOSwiftSectionRepresentableWithCache`，更看不见 `SwiftInspection` 的 `ObjCImplementationClassReading`；而每个索引的构建都要读描述符或 ObjC 类数据。以前基类的 `open func buildStorage(for: some MachORepresentableWithCache)` 把类型擦到最弱的协议，六个子类只好各自 `as? MachOFile / as? MachOImage` 再分派。现在持有者在自己的 `storage(in:)` 里把读者改一次类型（`SwiftInspection/Extensions/MachORepresentableWithCache+ReaderKinds.swift` 的 `swiftSectionReader` / `objcImplementationClassReader`，把 `some MachORepresentableWithCache` 转成对应协议的 existential，再交给 `some P` 参数的泛型 `build(in:)` 隐式打开），分派只写一次。查询 API 仍以 `MachORepresentableWithCache` 为参数类型，因为每个消费者手里拿的就是它。
 
@@ -57,6 +57,8 @@ package final class ObjCClassMethodIndex: @unchecked Sendable {
 ```
 
 `register(_:for:)` 是「覆盖安装」：`PropertyWrapperTypeCatalogStore` 与 `ObjCAncestorResolverStore` 用它让 indexer 按自己的搜索路径建好的对象顶掉早先某次查询建的默认对象。`contains(in:)` 对在途构建回答 `false`，这是注册表认领规则要的语义：一个 `prepare()` 看到「没有」然后去建，哪怕最后和别人共享了一次构建，也算它建的。
+
+**驱逐连正在建的条目一起拿掉**：最后一个持有者注销时认领记录随之删除，之后才写回的条目再没有人会驱逐，会留到进程结束（2026-12-26 代码库体检第 6 条，`EvictionDuringBuildTests`）。store 发现条目过时、准备重建时用 `removeFinishedEntry(for:where:)`：只拿掉建好的旧条目，不碰别的调用方正在建的新条目。剩下的情形：被驱逐的构建接着跑时，若再去建别的 store 的条目（C++ 类索引建到一半才用到符号索引），那一条是驱逐之后才开始的，照样写回、也没有认领者；宿主调 `evictImagesWithoutLiveOwners()` 能清掉。
 
 **重入**：构建闭包里再对同一个键调 `storage(in:)`，会等一个只有自己返回才 fulfill 的 promise，永远不回来。promise 记下构建线程，`resolve` 在进入等待分支前发现等的是自己线程在建的 promise，直接 `precondition` 崩溃并报出键。只能抓同线程：MachOSwiftSection 的 `SwiftSymbolIndexStore` 构建 demangle 索引时经 `StackSafeExecutor.withLargeStack` 跳到 8 MB 工作线程，在那上面再重入抓不到。退出测试 `reentrantBuildForTheSameKeyTrapsInsteadOfHanging` 钉住这条。
 

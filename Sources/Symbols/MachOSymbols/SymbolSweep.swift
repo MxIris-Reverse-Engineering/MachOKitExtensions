@@ -197,35 +197,35 @@ public struct SymbolSweep<Routing: SymbolTableRouting>: Sendable {
         // symbol-table legs see an exported symbol only if the table lists
         // it, and the rows minted here are conditional — so the facts are
         // recorded as the trie is walked. A trie offset counts from the
-        // image's header; a file's index offsets count from its start offset
-        // (a dyld cache image's, from the shared region).
+        // image's header, as a loaded image's index offsets do. An image of a
+        // dyld cache counts its index offsets from the shared region, where
+        // its header lies at its start offset. In any other file the trie's
+        // offset is an address less the header's, which the segments place in
+        // the file as they do a symbol's.
         var hasExportInformation = false
-        let exportedSymbolOffsetBase = machO.asMachOFile == nil ? 0 : machO.startOffset
-        let filesetExportConverter: (SymbolValueOffsetConverter, UInt64)? = if let file = machO.asMachOFile,
-                                                                               file.isLoadedFromFileset,
-                                                                               let textAddress = file.preferredLoadAddress {
-            (SymbolValueOffsetConverter(for: machO), textAddress)
+        let exportConverter: (SymbolValueOffsetConverter, UInt64)?
+        let exportedSymbolOffsetBase: Int
+        if let file = machO.asMachOFile, file.cache == nil {
+            exportConverter = file.preferredLoadAddress.map { (SymbolValueOffsetConverter(for: file), $0) }
+            exportedSymbolOffsetBase = 0
         } else {
-            nil
+            exportConverter = nil
+            exportedSymbolOffsetBase = machO.asMachOFile == nil ? 0 : machO.startOffset
         }
         for exportedSymbol in machO.exportedSymbols {
             hasExportInformation = true
             let name = exportedSymbol.name
             guard let table = name.withCString({ routing.table(forSymbolNamed: $0, language: classifier.language(ofSymbolNameBytes: $0)) }) else { continue }
-            let resolvedOffset: Int?
-            let offsetBase: Int
-            if let (converter, textAddress) = filesetExportConverter, let rawExportOffset = exportedSymbol.offset {
-                let unslidAddress = textAddress &+ UInt64(bitPattern: Int64(rawExportOffset))
-                resolvedOffset = converter.offset(forSymbolValue: Int(bitPattern: UInt(truncatingIfNeeded: unslidAddress)))
-                offsetBase = 0
-            } else {
-                resolvedOffset = exportedSymbol.offset
-                offsetBase = exportedSymbolOffsetBase
+            let canonicalOffset = exportedSymbol.offset.map { exportOffset in
+                guard let (converter, headerAddress) = exportConverter else { return exportOffset &+ exportedSymbolOffsetBase }
+                return converter.offset(forSymbolValue: Int(truncatingIfNeeded: headerAddress) &+ exportOffset)
             }
             accumulators[table, default: makeAccumulator(for: table)].collectExportedSymbol(
                 named: name,
-                rawOffset: resolvedOffset,
-                offsetBase: offsetBase
+                // What the entry says counts from the header, which past
+                // zero-filled memory is another place in the file.
+                rawOffset: exportConverter == nil ? exportedSymbol.offset : canonicalOffset,
+                canonicalOffset: canonicalOffset
             )
         }
 
@@ -393,12 +393,11 @@ struct TableAccumulator {
     /// alone otherwise. A table that keeps no rows takes nothing from the
     /// trie: an exported symbol is in the symbol table too, which gave its
     /// offset already.
-    mutating func collectExportedSymbol(named name: String, rawOffset: Int?, offsetBase: Int) {
+    mutating func collectExportedSymbol(named name: String, rawOffset: Int?, canonicalOffset: Int?) {
         guard offsetIndexing.keepsRows else { return }
         if let existingRow = builder.existingRow(forName: name) {
             recordExportedRow(existingRow)
-        } else if let rawOffset {
-            let canonicalOffset = rawOffset + offsetBase
+        } else if let rawOffset, let canonicalOffset {
             // The name has no row yet, so this always mints one. A trie name
             // is a decoded string with no home in the mapped string table, so
             // it takes the private buffer on every reader.

@@ -16,7 +16,7 @@ public struct Pointer<Pointee: Resolvable>: RelativeIndirectType, PointerProtoco
     /// rebased slot are a chained-fixup encoding, not an address; the rebase
     /// table says what dyld writes there at load time.
     public static func resolve<Context>(at address: Context.Address, in context: Context) throws -> Pointer<Pointee> where Context : ReadingContext {
-        if let resolver = context.bindRebaseResolver, let rebase = resolver.resolveRebase(fileOffset: try context.offsetFromAddress(address)) {
+        if let resolver = context.bindRebaseResolver, let rebase = resolver.resolveRebasedPointer(fileOffset: try context.offsetFromAddress(address)) {
             return .init(address: rebase)
         }
         return try context.readElement(at: address)
