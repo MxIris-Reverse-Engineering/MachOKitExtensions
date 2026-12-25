@@ -15,7 +15,7 @@ public protocol PointerProtocol<Pointee>: Resolvable, Sendable, Equatable {
 
 extension PointerProtocol {
     public func resolve(in context: some ReadingContext) throws -> Pointee {
-        if address == 0, let pointee = Pointee.valueOfNullPointer {
+        if isNullPointer(address), let pointee = Pointee.valueOfNullPointer {
             return pointee
         }
         return try Pointee.resolve(at: resolveAddress(in: context), in: context)
@@ -39,7 +39,8 @@ extension ReadingContext {
     /// went to address zero and crashed. In a file, zero is also what a
     /// rebase to the image's first byte answers, so it is left to the reader.
     func addressOfPointee(storedAddress: UInt64) throws -> Address {
-        if bindRebaseResolver == nil, isNullPointer(storedAddress) {
+        // In this order: asking for the resolver takes a dynamic cast.
+        if isNullPointer(storedAddress), bindRebaseResolver == nil {
             throw NullPointerError()
         }
         return try addressFromVirtualAddress(storedAddress)

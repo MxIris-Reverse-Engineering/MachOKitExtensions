@@ -100,8 +100,9 @@ package struct SegmentAddressMap: Sendable {
     /// begins in memory, and there the zero-filled variable is meant: no
     /// symbol and no pointer leads into `__LINKEDIT`, whose tables are read
     /// by the offsets in the load commands. A segment with contents of its
-    /// own between the two, which a linker lays out only when asked to, is
-    /// still taken for the file offset.
+    /// own at that offset is still taken for the file offset: one a linker
+    /// was asked to lay out between the two, or the `__DWARF` of a library's
+    /// debug symbol file, whose other segments have no contents at all.
     package func address(forOffset offset: Int) -> UInt64? {
         let unsignedOffset = UInt64(bitPattern: Int64(offset))
         if offset >= 0 {
