@@ -68,7 +68,7 @@ public struct FixtureCompiler: Sendable {
 
     /// The directory the libraries of this process are written to.
     public var productsDirectory: URL {
-        fixtureProductsDirectory
+        FixtureTemporaryDirectory.url
     }
 }
 
@@ -111,18 +111,6 @@ private struct FixtureBuildRequest: Hashable, Sendable {
     let arguments: [String]
 }
 
-/// Where this process writes its libraries.
-private let fixtureProductsDirectory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("MachOFixtureSupport-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
-
-/// Removes ``fixtureProductsDirectory`` when the process exits; evaluated
-/// before the first build.
-private let removesProductsAtExit: Void = {
-    atexit {
-        try? FileManager.default.removeItem(at: fixtureProductsDirectory)
-    }
-}()
-
 /// The products of this process, each built once.
 private enum FixtureBuilds {
     // One lock for every build: the compiles are few, and a request that
@@ -131,8 +119,7 @@ private enum FixtureBuilds {
     private static let products = Mutex<[FixtureBuildRequest: Result<URL, any Error>]>([:])
 
     static func product(for request: FixtureBuildRequest) throws -> URL {
-        _ = removesProductsAtExit
-        return try products.withLock { products in
+        try products.withLock { products in
             if let product = products[request] {
                 return try product.get()
             }
@@ -143,7 +130,7 @@ private enum FixtureBuilds {
     }
 
     private static func build(_ request: FixtureBuildRequest, index: Int) throws -> URL {
-        let directory = fixtureProductsDirectory.appendingPathComponent("\(index)-\(request.name)")
+        let directory = FixtureTemporaryDirectory.url.appendingPathComponent("\(index)-\(request.name)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var sourcePaths: [String] = []
         for sourceFile in request.sourceFiles {
@@ -185,6 +172,7 @@ private enum FixtureBuilds {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         process.arguments = command
+        process.environment = try FixtureTemporaryDirectory.toolEnvironment()
         let standardErrorPipe = Pipe()
         process.standardError = standardErrorPipe
         process.standardOutput = FileHandle.nullDevice
