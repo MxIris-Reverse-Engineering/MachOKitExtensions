@@ -1,9 +1,10 @@
 import BinaryParseSupport
 import MachOKitExtensions
+import MachOReading
 
 extension LocatableLayoutWrapper {
-    /// The file offset a relative direct pointer field resolves to, or `nil`
-    /// when the field is null.
+    /// The offset in `machO` a relative direct pointer field resolves to, or
+    /// `nil` when the field is null.
     ///
     /// Every record holding a relative pointer resolves it the same three
     /// ways — check for null, take the field's own location, add the stored
@@ -11,9 +12,10 @@ extension LocatableLayoutWrapper {
     /// the field at the call site, which is what a per-field wrapper property
     /// would have said and nothing more.
     ///
-    /// Pure pointer arithmetic: no reader is involved, and the result is in
-    /// the same coordinate space as ``offset``. Attributing a symbol to that
-    /// offset belongs a layer up, in `SwiftInspection`.
+    /// Nothing is read: `machO`, the reader this record came from, only says
+    /// how its segments lie, and the result is in the same coordinate space as
+    /// ``offset``. Attributing a symbol to that offset belongs a layer up, in
+    /// `SwiftInspection`.
     ///
     /// The key path must address a **stored** property of the concrete
     /// `Layout`. One formed inside a generic context against a layout
@@ -26,6 +28,18 @@ extension LocatableLayoutWrapper {
     /// the target when the indirect bit is clear — when it is set, the offset
     /// names the slot holding the pointer, not the pointee — so such a field's
     /// caller must rule out `isIndirect` itself before trusting the result.
+    public func resolvedDirectOffset<Pointer: RelativePointerProtocol>(from keyPath: KeyPath<Layout, Pointer>, in machO: some MachORepresentableWithCache & Readable) -> Int? {
+        let pointer = layout[keyPath: keyPath]
+        guard pointer.isValid else { return nil }
+        return pointer.resolveDirectOffset(from: offset(of: keyPath), in: machO)
+    }
+
+    /// The offset a relative direct pointer field resolves to by its number
+    /// alone, or `nil` when the field is null.
+    ///
+    /// Wrong where the field leaves its segment for one that follows
+    /// zero-filled memory in a standalone file.
+    @available(*, deprecated, message: "Pass the reader the record came from: resolvedDirectOffset(from:in:)")
     public func resolvedDirectOffset<Pointer: RelativePointerProtocol>(from keyPath: KeyPath<Layout, Pointer>) -> Int? {
         let pointer = layout[keyPath: keyPath]
         guard pointer.isValid else { return nil }

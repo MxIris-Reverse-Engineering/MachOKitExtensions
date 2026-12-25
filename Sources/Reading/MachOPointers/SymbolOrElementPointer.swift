@@ -51,7 +51,7 @@ public enum SymbolOrElementPointer<Element: Resolvable>: RelativeIndirectType {
             if let symbol = resolver.resolveBind(fileOffset: offset) {
                 return .symbol(.init(offset: offset, name: symbol))
             }
-            if let rebase = resolver.resolveRebase(fileOffset: offset) {
+            if let rebase = resolver.resolveRebasedPointer(fileOffset: offset) {
                 return .address(rebase)
             }
         }

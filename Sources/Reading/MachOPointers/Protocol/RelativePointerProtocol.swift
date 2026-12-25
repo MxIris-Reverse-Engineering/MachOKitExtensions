@@ -23,6 +23,16 @@ extension RelativePointerProtocol {
         return Int(offset) + Int(relativeOffset)
     }
 
+    /// The offset in `machO` that this pointer, stored at `offset`, leads to.
+    ///
+    /// A relative pointer counts in memory. Where it leaves its segment for
+    /// one that follows zero-filled memory, the distance in the file is
+    /// another, which only the reader knows: ``resolveDirectOffset(from:)``
+    /// adds the number as it stands.
+    public func resolveDirectOffset(from offset: Int, in machO: some MachORepresentableWithCache & Readable) -> Int {
+        MachOContext(machO).advanceAddress(offset, by: Int(relativeOffset))
+    }
+
     public func resolveDirectAddress<Context: ReadingContext>(at address: Context.Address, in context: Context) throws -> Context.Address {
         return context.advanceAddress(address, by: .init(relativeOffset))
     }

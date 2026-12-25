@@ -40,12 +40,41 @@ struct LateSegmentPointerTests {
         try Self.expectPointersToReachTheirTargets(in: file)
     }
 
+    /// A relative pointer from `__TEXT`, read as a record's field: the offset
+    /// it leads to and the value a resolve reads are the same place.
+    @Test(arguments: Linking.allCases)
+    func aRelativeFieldIntoALateSegmentLeadsToItsTarget(linking: Linking) throws {
+        let file = try MachOFile(url: FixtureCompiler.shared.dynamicLibrary(
+            named: "LateSegmentLibrary", language: .c, source: Self.source, arguments: ["-arch", "arm64", "-O1", linking.rawValue]
+        ))
+        let symbol = try #require(file.symbols.first { $0.name == "_recordWithRelativeField" })
+        let record: RecordWithRelativeField = try file.readWrapperElement(offset: file.resolveOffset(at: UInt64(symbol.offset)))
+        let targetOffset = try #require(record.resolvedDirectOffset(from: \.target, in: file))
+        #expect(try file.readElement(offset: targetOffset) == Int32(0x5566_7788))
+        #expect(try record.layout.target.resolve(at: record.offset(of: \.target), in: file.context) == 0x5566_7788)
+    }
+
+    private struct RecordWithRelativeField: LocatableLayoutWrapper {
+        struct Layout: LayoutProtocol {
+            let target: RelativeDirectPointer<Int32>
+        }
+
+        var layout: Layout
+        let offset: Int
+
+        init(layout: Layout, offset: Int) {
+            self.layout = layout
+            self.offset = offset
+        }
+    }
+
     private static let source = """
     int initializedValue = 0x11223344;
     char zeroFilledValues[0x40000];
     __attribute__((section("__LATE,__late"))) int lateValue = 0x55667788;
     int *pointerToLateValue = &lateValue;
     int *pointerToInitializedValue = &initializedValue;
+    __asm__(".section __TEXT,__const\\n.globl _recordWithRelativeField\\n.p2align 2\\n_recordWithRelativeField:\\n.long _lateValue - _recordWithRelativeField\\n.text\\n");
 
     """
 
