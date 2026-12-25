@@ -1,5 +1,6 @@
 import Foundation
 import MachOKit
+import MachOKitExtensions
 
 /// Converts between the offsets `MachOSwiftSection` uses and the virtual
 /// addresses a disassembler needs: one image's address space, as the offline
@@ -45,12 +46,14 @@ import MachOKit
     /// standalone file, where offsets are ordinary file offsets.
     private let sharedRegionStart: UInt64?
 
-    /// File-offset → address mapping for the standalone case, and the
-    /// address ranges the image spans for ``containsAddress(_:)``. The load
-    /// command's fields as they stand: MachOKit's `Int` accessors trap on a
-    /// value of 2^63 or more, which a malformed binary gives, so every
+    /// Between file offsets and addresses, for the standalone case.
+    private let segmentAddressMap: SegmentAddressMap
+
+    /// The address ranges the image spans, for ``containsAddress(_:)``. The
+    /// load command's fields as they stand: MachOKit's `Int` accessors trap
+    /// on a value of 2^63 or more, which a malformed binary gives, so every
     /// comparison here measures from a start instead of summing to an end.
-    private let segments: [(isPageZero: Bool, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
+    private let segments: [(virtualMemoryAddress: UInt64, virtualMemorySize: UInt64)]
 
     /// Where the image's mach header sits: the start of `__TEXT`.
     private let textSegmentAddress: UInt64?
@@ -71,10 +74,11 @@ import MachOKit
         } else {
             self.sharedRegionStart = nil
         }
-        let namedSegments: [(name: String, fileOffset: UInt64, fileSize: UInt64, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, initialProtection: Int32, sectionCount: UInt32)] = machO.is64Bit
-            ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
-            : machO.segments32.map { ($0.segmentName, UInt64($0.layout.fileoff), UInt64($0.layout.filesize), UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
-        segments = namedSegments.map { ($0.name == "__PAGEZERO", $0.fileOffset, $0.fileSize, $0.virtualMemoryAddress, $0.virtualMemorySize) }
+        let namedSegments: [(name: String, virtualMemoryAddress: UInt64, virtualMemorySize: UInt64, initialProtection: Int32, sectionCount: UInt32)] = machO.is64Bit
+            ? machO.segments64.map { ($0.segmentName, UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
+            : machO.segments32.map { ($0.segmentName, UInt64($0.layout.vmaddr), UInt64($0.layout.vmsize), $0.layout.initprot, $0.layout.nsects) }
+        segmentAddressMap = machO.cached.segmentAddressMap
+        segments = namedSegments.map { ($0.virtualMemoryAddress, $0.virtualMemorySize) }
         let textSegment = namedSegments.first { $0.name == "__TEXT" }
         textSegmentAddress = textSegment?.virtualMemoryAddress
         textSegmentRange = textSegment.flatMap { segment in
@@ -182,26 +186,7 @@ import MachOKit
         if let sharedRegionStart {
             return UInt64(bitPattern: Int64(offset)) &+ sharedRegionStart
         }
-        let unsignedOffset = UInt64(bitPattern: Int64(offset))
-        if offset >= 0 {
-            for segment in segments where unsignedOffset >= segment.fileOffset && unsignedOffset - segment.fileOffset < segment.fileSize {
-                return segment.virtualMemoryAddress &+ (unsignedOffset - segment.fileOffset)
-            }
-        }
-        // Zero-fill BSS tail (e.g. __DATA,__bss / __common where vmsize > filesize):
-        // SymbolValueOffsetConverter leaves BSS symbols at their raw virtual address
-        // so they never collide with subsequent file-backed segments.
-        // Skip __PAGEZERO (vmaddr = 0, vmsize = 4 GiB, filesize = 0) so out-of-file
-        // offsets on 64-bit executables keep returning `nil`.
-        for segment in segments where !segment.isPageZero && segment.virtualMemorySize > segment.fileSize {
-            if unsignedOffset >= segment.virtualMemoryAddress {
-                let delta = unsignedOffset - segment.virtualMemoryAddress
-                if delta >= segment.fileSize, delta < segment.virtualMemorySize {
-                    return unsignedOffset
-                }
-            }
-        }
-        return nil
+        return segmentAddressMap.address(forOffset: offset)
     }
 
     /// A `MachOFile` symbol table entry's value (`Symbol.offset`) → address,
@@ -220,9 +205,6 @@ import MachOKit
             guard address >= sharedRegionStart else { return nil }
             return Int(exactly: address - sharedRegionStart)
         }
-        for segment in segments where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.fileSize {
-            return Int(exactly: segment.fileOffset &+ (address - segment.virtualMemoryAddress))
-        }
-        return nil
+        return segmentAddressMap.fileOffset(forAddress: address)
     }
 }

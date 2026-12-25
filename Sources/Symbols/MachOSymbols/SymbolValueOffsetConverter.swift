@@ -20,20 +20,10 @@ import MachOKitExtensions
 /// member addresses printed doubled, and no vtable slot found its name.
 @_spi(Internals)
 public struct SymbolValueOffsetConverter: Sendable {
-    /// A segment's load command fields as they stand: MachOKit's `Int`
-    /// accessors trap on a value of 2^63 or more, which a malformed binary
-    /// gives.
-    private struct SegmentMapping {
-        let virtualMemoryAddress: UInt64
-        let virtualMemorySize: UInt64
-        let fileOffset: UInt64
-        let fileSize: UInt64
-    }
-
     private enum Accounting {
         case unchanged
         case sharedRegion(start: Int)
-        case segments([SegmentMapping])
+        case segments(SegmentAddressMap)
     }
 
     private let accounting: Accounting
@@ -46,26 +36,7 @@ public struct SymbolValueOffsetConverter: Sendable {
         if let cache = machOFile.cache {
             accounting = .sharedRegion(start: cache.mainCacheHeader.sharedRegionStart.cast())
         } else {
-            // Read once: `segments` walks the load commands on every access.
-            accounting = .segments(machOFile.is64Bit
-                ? machOFile.segments64.compactMap {
-                    guard $0.segmentName != "__PAGEZERO" else { return nil }
-                    return SegmentMapping(
-                        virtualMemoryAddress: UInt64($0.layout.vmaddr),
-                        virtualMemorySize: UInt64($0.layout.vmsize),
-                        fileOffset: UInt64($0.layout.fileoff),
-                        fileSize: UInt64($0.layout.filesize)
-                    )
-                }
-                : machOFile.segments32.compactMap {
-                    guard $0.segmentName != "__PAGEZERO" else { return nil }
-                    return SegmentMapping(
-                        virtualMemoryAddress: UInt64($0.layout.vmaddr),
-                        virtualMemorySize: UInt64($0.layout.vmsize),
-                        fileOffset: UInt64($0.layout.fileoff),
-                        fileSize: UInt64($0.layout.filesize)
-                    )
-                })
+            accounting = .segments(machOFile.cached.segmentAddressMap)
         }
     }
 
@@ -87,17 +58,8 @@ public struct SymbolValueOffsetConverter: Sendable {
             return value
         case .sharedRegion(let sharedRegionStart):
             return value >= 0 ? value - sharedRegionStart : value
-        case .segments(let segments):
-            let address = UInt64(bitPattern: Int64(value))
-            for segment in segments where address >= segment.virtualMemoryAddress && address - segment.virtualMemoryAddress < segment.virtualMemorySize {
-                let delta = address - segment.virtualMemoryAddress
-                guard delta < segment.fileSize else {
-                    return value
-                }
-                let (fileOffset, overflows) = segment.fileOffset.addingReportingOverflow(delta)
-                return overflows ? value : Int(exactly: fileOffset) ?? value
-            }
-            return value
+        case .segments(let segmentAddressMap):
+            return segmentAddressMap.offset(forSymbolValue: value)
         }
     }
 }
