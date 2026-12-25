@@ -69,13 +69,28 @@ struct VirtualFunctionNaming<ClassReference: Hashable> {
     /// The base function of slot `slotIndex`, which holds `identity`, when
     /// the slots follow `base`'s primary vtable; `nil` when that table is
     /// shorter, or cannot be read.
+    ///
+    /// A base without a table to read is passed over for its own primary
+    /// base: a compiler leaves out the vtable of an abstract class nothing
+    /// constructs, and the slots below it are still its base's.
     func baseFunction(forSlotAt slotIndex: Int, implementedBy identity: ImplementationIdentity, startingAt base: ClassReference) -> CPlusPlusVirtualFunction.BaseFunction? {
-        guard let baseSlots = primarySlots(base), slotIndex < baseSlots.count else { return nil }
-        let isInherited = baseSlots[slotIndex].identity.isSame(as: identity)
-        var candidate: ClassReference? = base
         var depth = 0
+        var tabledBase = base
+        while primarySlots(tabledBase) == nil {
+            guard depth < Self.maximumDepth, let next = primaryBase(tabledBase) else { return nil }
+            tabledBase = next
+            depth += 1
+        }
+        guard let baseSlots = primarySlots(tabledBase), slotIndex < baseSlots.count else { return nil }
+        let isInherited = baseSlots[slotIndex].identity.isSame(as: identity)
+        var candidate: ClassReference? = tabledBase
         while let current = candidate, depth < Self.maximumDepth {
-            guard let slots = primarySlots(current), slotIndex < slots.count else { break }
+            guard let slots = primarySlots(current) else {
+                candidate = primaryBase(current)
+                depth += 1
+                continue
+            }
+            guard slotIndex < slots.count else { break }
             let slot = slots[slotIndex]
             if let name = slot.symbolName ?? slot.declaredName {
                 return CPlusPlusVirtualFunction.BaseFunction(className: className(current), name: name, isInherited: isInherited, isNameInferred: slot.symbolName == nil)
@@ -83,6 +98,6 @@ struct VirtualFunctionNaming<ClassReference: Hashable> {
             candidate = primaryBase(current)
             depth += 1
         }
-        return CPlusPlusVirtualFunction.BaseFunction(className: className(base), name: nil, isInherited: isInherited)
+        return CPlusPlusVirtualFunction.BaseFunction(className: className(tabledBase), name: nil, isInherited: isInherited)
     }
 }

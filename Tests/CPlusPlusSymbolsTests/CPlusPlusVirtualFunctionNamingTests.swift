@@ -54,6 +54,32 @@ struct CPlusPlusVirtualFunctionNamingTests {
         #expect(!baseFunction.isInherited)
     }
 
+    /// `Leaf` ← `Hidden` ← `Root`, where the compiler left out the vtable of
+    /// `Hidden`, an abstract class.
+    @Test func aBaseWithoutATableIsPassedOver() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.primaryBaseByClass["Hidden"] = "Root"
+        let inherited = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x100), mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: inherited, startingAt: "Hidden"))
+        #expect(baseFunction.className == "Root")
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(baseFunction.isInherited)
+        // One past `Root`'s table: `Hidden` or the class itself introduced it.
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 1, implementedBy: inherited, startingAt: "Hidden") == nil)
+
+        // The same further up: `Middle`'s nameless slot, then `Hidden`.
+        hierarchy.primaryBaseByClass["Middle"] = "Hidden"
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: inherited, startingAt: "Middle")?.name?.demangledName == "Root::run()")
+    }
+
+    @Test func basesThatNeverHaveATableEndTheSearch() {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.primaryBaseByClass["First"] = "Second"
+        hierarchy.primaryBaseByClass["Second"] = "First"
+        let identity = ImplementationIdentity(location: nil, mangledName: nil)
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "First") == nil)
+    }
+
     @Test func aNameFromASymbolOfTheBaseIsNotInferred() throws {
         let naming = Self.madeUpHierarchy().naming
         let identity = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x300), mangledName: nil)
