@@ -26,9 +26,10 @@ struct CPlusPlusVirtualFunctionNamingTests {
             )
         }
 
-        static func slot(_ mangledName: String?, at offset: Int) -> VirtualFunctionNaming<String>.Slot {
+        static func slot(_ mangledName: String?, declaring declaredFunctionName: String? = nil, at offset: Int) -> VirtualFunctionNaming<String>.Slot {
             .init(
-                name: mangledName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
+                symbolName: mangledName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
+                declaredName: declaredFunctionName.flatMap(CPlusPlusSymbolName.init(mangledName:)),
                 identity: ImplementationIdentity(location: .local(imagePath: "made-up", offset: offset), mangledName: mangledName)
             )
         }
@@ -51,6 +52,58 @@ struct CPlusPlusVirtualFunctionNamingTests {
         #expect(baseFunction.className == "Root")
         #expect(baseFunction.name?.demangledName == "Root::run()")
         #expect(!baseFunction.isInherited)
+    }
+
+    /// `Leaf` ← `Hidden` ← `Root`, where the compiler left out the vtable of
+    /// `Hidden`, an abstract class.
+    @Test func aBaseWithoutATableIsPassedOver() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.primaryBaseByClass["Hidden"] = "Root"
+        let inherited = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x100), mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: inherited, startingAt: "Hidden"))
+        #expect(baseFunction.className == "Root")
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(baseFunction.isInherited)
+        // One past `Root`'s table: `Hidden` or the class itself introduced it.
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 1, implementedBy: inherited, startingAt: "Hidden") == nil)
+
+        // The same further up: `Middle`'s nameless slot, then `Hidden`.
+        hierarchy.primaryBaseByClass["Middle"] = "Hidden"
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: inherited, startingAt: "Middle")?.name?.demangledName == "Root::run()")
+    }
+
+    @Test func basesThatNeverHaveATableEndTheSearch() {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.primaryBaseByClass["First"] = "Second"
+        hierarchy.primaryBaseByClass["Second"] = "First"
+        let identity = ImplementationIdentity(location: nil, mangledName: nil)
+        #expect(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "First") == nil)
+    }
+
+    @Test func aNameFromASymbolOfTheBaseIsNotInferred() throws {
+        let naming = Self.madeUpHierarchy().naming
+        let identity = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x300), mangledName: nil)
+        #expect(naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle")?.isNameInferred == false)
+    }
+
+    @Test func anUnnamedSlotTakesTheDeclaredNameOfTheBaseAsInferred() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.slotsByClass["Root"] = [MadeUpHierarchy.slot(nil, declaring: "__ZN4Root3runEv", at: 0x100)]
+        let identity = ImplementationIdentity(location: .local(imagePath: "made-up", offset: 0x300), mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle"))
+        #expect(baseFunction.className == "Root")
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(baseFunction.isNameInferred)
+        #expect(!baseFunction.isInherited)
+    }
+
+    @Test func aSymbolOfTheBaseWinsOverItsDeclaredName() throws {
+        var hierarchy = Self.madeUpHierarchy()
+        hierarchy.slotsByClass["Root"] = [MadeUpHierarchy.slot("__ZN4Root3runEv", declaring: "__ZN4Root4stopEv", at: 0x100)]
+        let identity = ImplementationIdentity(location: nil, mangledName: nil)
+        let baseFunction = try #require(hierarchy.naming.baseFunction(forSlotAt: 0, implementedBy: identity, startingAt: "Middle"))
+        #expect(baseFunction.name?.demangledName == "Root::run()")
+        #expect(!baseFunction.isNameInferred)
     }
 
     @Test func aSlotKeepingTheBaseImplementationIsInherited() throws {

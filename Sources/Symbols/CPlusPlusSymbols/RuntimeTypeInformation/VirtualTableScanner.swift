@@ -17,6 +17,11 @@ struct VirtualTableRecord: Hashable, Sendable {
     let offsetToTop: Int
     let slots: [VirtualSlotRecord]
 
+    /// The mangled names a class provider inferred for the functions slots
+    /// declare, by slot index; empty for a table found through run-time type
+    /// information.
+    var declaredFunctionNames: [Int: String] = [:]
+
     /// The offset just past the last slot.
     var endOffset: Int {
         addressPointOffset + 8 * slots.count

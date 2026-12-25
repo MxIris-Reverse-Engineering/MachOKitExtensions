@@ -40,10 +40,22 @@ public final class CPlusPlusSymbolIndexStore: Sendable {
     /// any registered language, so registrations never change the index.
     private let languageRegistry: SymbolLanguageRegistry
 
+    /// Who is asked for the names an image leaves out.
+    private let supplementalSymbolProviders: SupplementalSymbolProviderRegistry
+
     /// A store of its own, sweeping through `languageRegistry` — for tests;
     /// everything else uses ``shared``.
-    init(languageRegistry: SymbolLanguageRegistry) {
+    init(languageRegistry: SymbolLanguageRegistry, supplementalSymbolProviders: SupplementalSymbolProviderRegistry = .shared) {
         self.languageRegistry = languageRegistry
+        self.supplementalSymbolProviders = supplementalSymbolProviders
+    }
+
+    /// A store of its own, whose images also carry the symbols
+    /// `supplementalSymbolProviders` have for them. ``shared`` asks
+    /// ``SupplementalSymbolProviderRegistry/shared``; an empty registry gives
+    /// a store of what the images spell themselves.
+    public convenience init(supplementalSymbolProviders: SupplementalSymbolProviderRegistry) {
+        self.init(languageRegistry: .shared, supplementalSymbolProviders: supplementalSymbolProviders)
     }
 
     /// The scopes directly inside `scope`, ascending by name.
@@ -111,7 +123,7 @@ public final class CPlusPlusSymbolIndexStore: Sendable {
     }
 
     func storage(in machO: some MachORepresentableWithCache) -> Storage? {
-        cache.storage(in: machO) { Storage(sweeping: $0, languageRegistry: languageRegistry) }
+        cache.storage(in: machO) { Storage(sweeping: $0, languageRegistry: languageRegistry, supplementalSymbolProviders: supplementalSymbolProviders) }
     }
 }
 
@@ -139,8 +151,17 @@ extension CPlusPlusSymbolIndexStore {
         /// offset.
         let unparsedRows: [UInt32]
 
-        init(sweeping machO: some MachORepresentableWithCache, languageRegistry: SymbolLanguageRegistry) {
-            let sweep = SymbolSweep(sweeping: machO, routing: CPlusPlusSymbolTableRouting(), languageRegistry: languageRegistry)
+        init(
+            sweeping machO: some MachORepresentableWithCache,
+            languageRegistry: SymbolLanguageRegistry,
+            supplementalSymbolProviders: SupplementalSymbolProviderRegistry
+        ) {
+            let sweep = SymbolSweep(
+                sweeping: machO,
+                routing: CPlusPlusSymbolTableRouting(),
+                languageRegistry: languageRegistry,
+                supplementalSymbolProviders: supplementalSymbolProviders
+            )
             let sweptSymbols = sweep[.symbols]
             let symbolTable = sweptSymbols.symbolTable
             var builder = ScopeTreeBuilder()

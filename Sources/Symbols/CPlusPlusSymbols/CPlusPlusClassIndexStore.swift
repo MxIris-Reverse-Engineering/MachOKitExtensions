@@ -191,11 +191,12 @@ public final class CPlusPlusClassIndexStore: Sendable {
             let subobject = table.offsetToTop == 0 ? nil : subobjects.first { $0.offset == -table.offsetToTop }
             let namingBase = table.offsetToTop == 0 ? primaryBase : subobject?.handle
             let functions = table.slots.enumerated().map { slotIndex, slot in
-                let described = resolver.describe(slot, in: image)
+                let described = resolver.describe(slot, declaring: table.declaredFunctionNames[slotIndex], in: image)
                 return CPlusPlusVirtualFunction(
                     slotIndex: slotIndex,
                     implementation: CPlusPlusVirtualFunction.Implementation(slot),
-                    symbolName: described.name,
+                    symbolName: described.symbolName,
+                    declaredName: described.declaredName,
                     baseFunction: namingBase.flatMap { naming.baseFunction(forSlotAt: slotIndex, implementedBy: described.identity, startingAt: $0) }
                 )
             }
@@ -375,7 +376,8 @@ extension CPlusPlusClassIndexStore {
                             VirtualTableRecord(
                                 addressPointOffset: table.addressPointOffset,
                                 offsetToTop: table.offsetToTop,
-                                slots: table.slots.map(VirtualSlotRecord.init)
+                                slots: table.slots.map(VirtualSlotRecord.init),
+                                declaredFunctionNames: table.declaredFunctionNames
                             )
                         }
                         if let existingIndex = recordIndexByQualifiedName[supplemental.qualifiedName] {
@@ -599,26 +601,42 @@ final class ClassResolver {
         if let known = primarySlotsByClass[handle] {
             return known
         }
-        let slots = record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 }?.slots.map { describe($0, in: handle.image) }
+        let slots = record(of: handle)?.virtualTables.first { $0.offsetToTop == 0 }.map { table in
+            table.slots.enumerated().map { slotIndex, slot in
+                describe(slot, declaring: table.declaredFunctionNames[slotIndex], in: handle.image)
+            }
+        }
         primarySlotsByClass.updateValue(slots, forKey: handle)
         return slots
     }
 
     /// The name and identity of what a slot of `image` holds.
-    func describe(_ slot: VirtualSlotRecord, in image: IndexedImage) -> VirtualFunctionNaming<ClassHandle>.Slot {
+    /// `declaredFunctionName` is the mangled name a class provider inferred
+    /// for the function the slot declares; it counts only where no symbol
+    /// names the implementation.
+    func describe(_ slot: VirtualSlotRecord, declaring declaredFunctionName: String?, in image: IndexedImage) -> VirtualFunctionNaming<ClassHandle>.Slot {
+        let (symbolName, identity) = implementation(of: slot, in: image)
+        return .init(
+            symbolName: symbolName,
+            declaredName: symbolName == nil ? declaredFunctionName.flatMap(CPlusPlusSymbolName.init(mangledName:)) : nil,
+            identity: identity
+        )
+    }
+
+    private func implementation(of slot: VirtualSlotRecord, in image: IndexedImage) -> (symbolName: CPlusPlusSymbolName?, identity: ImplementationIdentity) {
         switch slot {
         case .function(let offset):
             let symbol = functionSymbol(at: offset, in: image)
-            return .init(name: symbol?.name, identity: ImplementationIdentity(location: location(ofFunctionAt: offset, in: image), mangledName: symbol?.symbol.name))
+            return (symbol?.name, ImplementationIdentity(location: location(ofFunctionAt: offset, in: image), mangledName: symbol?.symbol.name))
         case .imported(let symbolName, _):
-            return .init(name: CPlusPlusSymbolName(mangledName: symbolName), identity: ImplementationIdentity(location: nil, mangledName: symbolName))
+            return (CPlusPlusSymbolName(mangledName: symbolName), ImplementationIdentity(location: nil, mangledName: symbolName))
         case .otherImage(let address):
             let symbol = locator.image(containing: address, from: image).flatMap { functionSymbol(at: $0.offset, in: $0.image) }
-            return .init(name: symbol?.name, identity: ImplementationIdentity(location: .absolute(address), mangledName: symbol?.symbol.name))
+            return (symbol?.name, ImplementationIdentity(location: .absolute(address), mangledName: symbol?.symbol.name))
         case .pureVirtual:
-            return .init(name: nil, identity: ImplementationIdentity(location: .pureVirtual, mangledName: nil))
+            return (nil, ImplementationIdentity(location: .pureVirtual, mangledName: nil))
         case .deletedVirtual:
-            return .init(name: nil, identity: ImplementationIdentity(location: .deletedVirtual, mangledName: nil))
+            return (nil, ImplementationIdentity(location: .deletedVirtual, mangledName: nil))
         }
     }
 

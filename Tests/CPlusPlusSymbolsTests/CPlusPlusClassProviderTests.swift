@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import MachOKit
 @testable import MachOKitExtensions
+import MachOSymbols
 @testable import CPlusPlusSymbols
 
 @Suite("CPlusPlusClassProviderTests")
@@ -518,6 +519,160 @@ struct CPlusPlusClassProviderTests {
         #expect(functions[0].baseFunction?.isInherited == true)
         #expect(functions[1].name?.demangledName == "SyntheticDriver::start()")
         #expect(functions[1].baseFunction == nil)
+    }
+
+    private struct FixedSymbolProvider: SupplementalSymbolProviding {
+        let identifier = "com.test.supplemental-symbols"
+        let symbols: [SupplementalSymbol]
+
+        func supplementalSymbols(for machO: MachOFile) -> [SupplementalSymbol] {
+            machO.imagePath == "com.apple.kernel" ? symbols : []
+        }
+    }
+
+    /// The synthetic kernel, whose own table names only `OSObject::release()`,
+    /// and a store that also asks for `symbols`.
+    private static func withKernel(supplementing symbols: [SupplementalSymbol], _ body: (MachOFile, CPlusPlusSymbolIndexStore) throws -> Void) throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SupplementalSymbolTests-\(UUID().uuidString)")
+        try makeSyntheticKernelFileset().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let kernel = try #require(try MachOFile(url: url).filesetMachOFiles().first)
+        let registry = SupplementalSymbolProviderRegistry()
+        registry.register(FixedSymbolProvider(symbols: symbols))
+        registry.register(FixedSymbolProvider(symbols: [SupplementalSymbol(name: "__Z7ignoredv", address: kernelTextExecAddress)]))
+        #expect(registry.registeredIdentifiers == ["com.test.supplemental-symbols"])
+        try body(kernel, CPlusPlusSymbolIndexStore(supplementalSymbolProviders: registry))
+    }
+
+    @Test func supplementalSymbolsAreFoundByNameAddressAndScope() throws {
+        let startAddress = Self.kernelReleaseFunctionAddress + 0x40
+        let startOffset = Self.kernelReleaseFunctionOffset + 0x40
+        try Self.withKernel(supplementing: [
+            SupplementalSymbol(name: "__ZN9IOService5startEPS_", address: startAddress),
+            // In the zero-fill tail of `__DATA`, which no file offset reaches.
+            SupplementalSymbol(name: "__ZN9IOService10gMetaClassE", address: Self.kernelSubClassMetaClassAddress),
+        ]) { kernel, store in
+            #expect(store.symbol(named: "__ZN9IOService5startEPS_", in: kernel)?.offset == startOffset)
+            #expect(store.symbols(for: startOffset, in: kernel).map(\.name.demangledName) == ["IOService::start(IOService*)"])
+            let scope = try #require(store.scope(named: "IOService", in: kernel))
+            #expect(Set(store.members(of: scope, in: kernel).map(\.name.baseName)) == ["start", "gMetaClass"])
+            #expect(store.symbols(for: Self.kernelSubClassMetaClassOffset, in: kernel).map(\.name.baseName) == ["gMetaClass"])
+            // The image's own symbol is still there.
+            #expect(store.symbol(named: "__ZN8OSObject7releaseEv", in: kernel)?.offset == Self.kernelReleaseFunctionOffset)
+            #expect(store.symbol(named: "__Z7ignoredv", in: kernel) == nil)
+        }
+    }
+
+    @Test func anAddressTheImageNamesKeepsItsOwnName() throws {
+        try Self.withKernel(supplementing: [
+            SupplementalSymbol(name: "__ZN8OSObject5aliasEv", address: Self.kernelReleaseFunctionAddress),
+        ]) { kernel, store in
+            #expect(store.symbols(for: Self.kernelReleaseFunctionOffset, in: kernel).map(\.name.demangledName) == ["OSObject::release()"])
+            #expect(store.symbol(named: "__ZN8OSObject5aliasEv", in: kernel) == nil)
+        }
+    }
+
+    /// Two files' `static` functions can share a name, and a name keeps the
+    /// offset it was filed under last: the image's own must be that one.
+    @Test func aSupplementalSymbolNeverMovesTheImagesOwnOfTheSameName() throws {
+        try Self.withKernel(supplementing: [
+            SupplementalSymbol(name: "__ZN8OSObject7releaseEv", address: Self.kernelReleaseFunctionAddress + 0x80),
+        ]) { kernel, store in
+            #expect(store.symbol(named: "__ZN8OSObject7releaseEv", in: kernel)?.offset == Self.kernelReleaseFunctionOffset)
+            #expect(store.symbols(for: Self.kernelReleaseFunctionOffset, in: kernel).map(\.name.demangledName) == ["OSObject::release()"])
+        }
+    }
+
+    @Test func anImageWithoutSupplementalSymbolsIndexesAsBefore() throws {
+        try Self.withKernel(supplementing: []) { kernel, store in
+            #expect(store.childScopes(of: .global, in: kernel).map(\.qualifiedName) == ["OSObject"])
+            #expect(store.members(of: .global, in: kernel).isEmpty)
+        }
+    }
+
+    /// `Base` declares three slots none of whose implementations a symbol
+    /// names; `Derived`, in the other image, keeps, overrides and inherits
+    /// them, and adds one a symbol does name.
+    private struct DeclaringClassProvider: CPlusPlusClassProviding {
+        let identifier = "com.test.declared-names"
+
+        func supplementalClasses(in machO: any MachORepresentableWithCache, symbolStore: CPlusPlusSymbolIndexStore) -> [CPlusPlusSupplementalClass] {
+            let unnamedFunctionOffset = CPlusPlusClassProviderTests.kernelReleaseFunctionOffset + 0x40
+            let unnamedFunctionAddress = CPlusPlusClassProviderTests.kernelReleaseFunctionAddress + 0x40
+            if machO.imagePath == "com.apple.kernel" {
+                return [
+                    CPlusPlusSupplementalClass(
+                        qualifiedName: "Base",
+                        scopePath: ["Base"],
+                        baseName: "Base",
+                        mangledTypeName: "4Base",
+                        primaryOffset: CPlusPlusClassProviderTests.kernelMetaClassBSSOffset,
+                        metadataKind: SyntheticKernelClassProvider.ioKitKind,
+                        virtualTables: [
+                            CPlusPlusSupplementalVirtualTable(
+                                addressPointOffset: Int(CPlusPlusClassProviderTests.dataConstFileOffset + 0x10),
+                                offsetToTop: 0,
+                                slots: [.function(offset: unnamedFunctionOffset), .pureVirtual, .function(offset: CPlusPlusClassProviderTests.kernelReleaseFunctionOffset)],
+                                declaredFunctionNames: [0: "__ZN4Base4keptEv", 1: "__ZN4Base4pureEv", 2: "__ZN4Base5wrongEv"]
+                            ),
+                        ]
+                    ),
+                ]
+            }
+            return [
+                CPlusPlusSupplementalClass(
+                    qualifiedName: "Derived",
+                    scopePath: ["Derived"],
+                    baseName: "Derived",
+                    mangledTypeName: "7Derived",
+                    primaryOffset: CPlusPlusClassProviderTests.driverMetaClassOffset,
+                    metadataKind: SyntheticKernelClassProvider.ioKitKind,
+                    bases: [.init(qualifiedName: "Base", mangledTypeName: "4Base", target: .externalAddress(CPlusPlusClassProviderTests.kernelMetaClassBSSAddress))],
+                    virtualTables: [
+                        CPlusPlusSupplementalVirtualTable(
+                            addressPointOffset: CPlusPlusClassProviderTests.driverVirtualTableAddressPointOffset,
+                            offsetToTop: 0,
+                            slots: [
+                                .otherImage(address: unnamedFunctionAddress),
+                                .function(offset: CPlusPlusClassProviderTests.driverStartFunctionOffset + 0x40),
+                                .otherImage(address: CPlusPlusClassProviderTests.kernelReleaseFunctionAddress),
+                                .function(offset: CPlusPlusClassProviderTests.driverStartFunctionOffset),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        }
+    }
+
+    @Test func declaredNamesFillSlotsNoSymbolNamesHereAndInDerivedClasses() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CPlusPlusDeclaredNameTests-\(UUID().uuidString)")
+        try Self.makeSyntheticKernelFileset().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let children = try MachOFile(url: url).filesetMachOFiles()
+        let kernel = try #require(children.first)
+        let driver = try #require(children.last)
+        let registry = CPlusPlusClassProviderRegistry()
+        registry.register(DeclaringClassProvider())
+        let store = CPlusPlusClassIndexStore(symbolStore: CPlusPlusSymbolIndexStore(supplementalSymbolProviders: .init()), providerRegistry: registry)
+
+        let base = try #require(store.class(named: "Base", in: kernel))
+        let baseFunctions = try #require(store.virtualTables(of: base, in: kernel).first).functions
+        #expect(baseFunctions.map { $0.name?.demangledName } == ["Base::kept()", "Base::pure()", "OSObject::release()"])
+        #expect(baseFunctions.map(\.isNameInferred) == [true, true, false])
+        // The symbol at the implementation settles the name: nothing is left
+        // to declare.
+        #expect(baseFunctions[2].declaredName == nil)
+        #expect(baseFunctions[0].symbolName == nil)
+
+        let derived = try #require(store.class(named: "Derived", in: driver))
+        let derivedFunctions = try #require(store.virtualTables(of: derived, in: driver).first).functions
+        #expect(derivedFunctions.map { $0.name?.demangledName } == ["Base::kept()", "Base::pure()", "OSObject::release()", "SyntheticDriver::start()"])
+        #expect(derivedFunctions.map(\.isNameInferred) == [true, true, false, false])
+        #expect(derivedFunctions.map { $0.baseFunction?.isInherited } == [true, false, true, nil])
     }
 
     @Test func imagePointerSlotsDecodesFilesetChildDataSectionPagesLocally() throws {
