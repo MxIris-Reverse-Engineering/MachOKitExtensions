@@ -535,6 +535,11 @@ struct KernelAddressSymbolTests {
         #expect(driver.cached.resolveOptionalRebase(at: Self.driverRebaseSlotOffset) == Self.driverRebaseTargetOffset)
         #expect(kernel.resolveRebase(fileOffset: Int(Self.kernelRebaseSlotOffset + 8)) == nil)
 
+        // The target's address counts from the outer file's `__TEXT`, not the
+        // child's.
+        #expect(kernel.resolveRebasedPointer(fileOffset: Int(Self.kernelRebaseSlotOffset)) == Self.outerTextAddress + Self.kernelRebaseTargetOffset)
+        #expect(driver.resolveRebasedPointer(fileOffset: Int(Self.driverRebaseSlotOffset)) == Self.outerTextAddress + Self.driverRebaseTargetOffset)
+
         // Verify the outer fileset never expanded its full fixup map.
         #expect(!temporary.fileset.cached.storage.hasComputedFixupPointersByOffset)
 

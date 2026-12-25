@@ -19,6 +19,9 @@ public protocol RelativePointerProtocol<Pointee>: Sendable, Equatable {
 }
 
 extension RelativePointerProtocol {
+    /// The offset this pointer, stored at `offset`, leads to by its number
+    /// alone. Right within one segment; use ``resolveDirectOffset(from:in:)``
+    /// for a target that may lie in another one of a standalone file.
     public func resolveDirectOffset(from offset: Int) -> Int {
         return Int(offset) + Int(relativeOffset)
     }

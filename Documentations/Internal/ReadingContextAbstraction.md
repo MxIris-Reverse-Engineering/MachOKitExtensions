@@ -50,7 +50,7 @@
 
 段的「虚拟地址减镜像基址」与文件偏移只在前面没有零填充内存时相等。默认链接的二进制里 `__DATA` 后面只有 `__LINKEDIT`，看不出差别；用自定义段把带内容的段排在后面的可执行文件，以及 kernelcache，都不相等。
 
-- **`resolveRebase(fileOffset:)` 答的是目标离镜像起点多远**（cache 镜像是离共享区起点），不是文件偏移。读指针的类型（`Pointer`、`SymbolOrElementPointer`）改问 `resolveRebasedPointer(fileOffset:)`：它加回镜像基址（fileset 子镜像用外层的），答出目标的未滑动地址，再由段表换成文件偏移。以前直接把距离当文件偏移，指向后面那段的指针会读错位置（2026-12-26 代码库体检第 3 条，`LateSegmentPointerTests`）。
+- **`resolveRebase(fileOffset:)` 答的是目标离镜像起点多远**（cache 镜像是离共享区起点），不是文件偏移。读指针的类型（`Pointer`、`SymbolOrElementPointer`）改问 `resolveRebasedPointer(fileOffset:)`：它加回镜像基址（fileset 子镜像用外层的），答出目标的未滑动地址，再由段表换成文件偏移。宿主自己遵循 `MachOBindRebaseResolving` 的包装类型不必转发它：默认实现会问包着的 `MachOFile`。以前直接把距离当文件偏移，指向后面那段的指针会读错位置（2026-12-26 代码库体检第 3 条，`LateSegmentPointerTests`）。
 - **相对指针的直接偏移要带上读取器**：`resolvedDirectOffset(from:in:)` 与 `resolveDirectOffset(from:in:)` 经段表换算，和 `resolve(at:in:)` 落在同一处。只按数字相加的 `resolvedDirectOffset(from:)` 标为废弃（同上第 4 条）。
 
 ## 空指针

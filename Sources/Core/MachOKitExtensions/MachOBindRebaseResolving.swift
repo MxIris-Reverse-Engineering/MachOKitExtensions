@@ -31,14 +31,20 @@ public protocol MachOBindRebaseResolving: Sendable {
     ///
     /// That is the target's unslid address, except in a dyld shared cache,
     /// whose images count their offsets from the shared region: there it is
-    /// that offset. The default answers what ``resolveRebase(fileOffset:)``
-    /// does.
+    /// that offset. The default asks the `MachOFile` beneath a reader that
+    /// wraps one, and answers what ``resolveRebase(fileOffset:)`` does
+    /// otherwise.
     func resolveRebasedPointer(fileOffset: Int) -> UInt64?
 }
 
 extension MachOBindRebaseResolving {
     public func resolveRebasedPointer(fileOffset: Int) -> UInt64? {
-        resolveRebase(fileOffset: fileOffset)
+        // A wrapper that forwards the two resolutions it knows of reads the
+        // same file, and must not lead its pointers elsewhere.
+        if let machOFile = (self as? any MachORepresentableWithCache)?.asMachOFile {
+            return machOFile.resolveRebasedPointer(fileOffset: fileOffset)
+        }
+        return resolveRebase(fileOffset: fileOffset)
     }
 }
 

@@ -40,6 +40,19 @@ struct LateSegmentPointerTests {
         try Self.expectPointersToReachTheirTargets(in: file)
     }
 
+    /// A host's reader that wraps the file and forwards the two resolutions
+    /// it knows of answers for the third as the file does.
+    @Test func aWrapperThatForwardsOnlyTheRebaseLeadsPointersToTheSameTarget() throws {
+        let file = try MachOFile(url: FixtureCompiler.shared.executable(
+            named: "LateSegmentExecutable", language: .c, source: Self.source + "int main(void) { return 0; }\n", arguments: ["-arch", "arm64", "-O1", Linking.chainedFixups.rawValue]
+        ))
+        let symbol = try #require(file.symbols.first { $0.name == "_pointerToLateValue" })
+        let slotOffset = file.resolveOffset(at: UInt64(symbol.offset))
+        let pointer = try #require(ForwardingReader<MachOFile, DeclaredWrapper>(file).resolveRebasedPointer(fileOffset: slotOffset))
+        #expect(pointer == file.resolveRebasedPointer(fileOffset: slotOffset))
+        #expect(pointer != file.resolveRebase(fileOffset: slotOffset))
+    }
+
     /// A relative pointer from `__TEXT`, read as a record's field: the offset
     /// it leads to and the value a resolve reads are the same place.
     @Test(arguments: Linking.allCases)
@@ -90,6 +103,16 @@ struct LateSegmentPointerTests {
             let symbolOrElement = try SymbolOrElementPointer<Int32>.resolve(at: slotOffset, in: file.context).resolve(in: file.context)
             #expect(symbolOrElement.resolved == value, "\(name)")
         }
+    }
+}
+
+extension ForwardingReader: MachOBindRebaseResolving where Base == MachOFile {
+    public func resolveBind(fileOffset: Int) -> String? {
+        base.resolveBind(fileOffset: fileOffset)
+    }
+
+    public func resolveRebase(fileOffset: Int) -> UInt64? {
+        base.resolveRebase(fileOffset: fileOffset)
     }
 }
 #endif
