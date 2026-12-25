@@ -4,24 +4,24 @@
 
 ## 模块表
 
-「未结的严重问题」数的是最近一轮报告里确认的严重 bug（按报告里的条数，一条跨几个模块的各计一次），括号里是待确认的。2026-12-04 那一轮的 16 条同日修完；2026-12-26 这一轮的还没修。
+「未结的严重问题」数的是最近一轮报告里确认的严重 bug（按报告里的条数，一条跨几个模块的各计一次），括号里是待确认的。2026-12-04 那一轮的 16 条同日修完；2026-12-26 这一轮的第 1–10、12 条同日修完，第 11 条按裁决 A7 不在本包修。
 
 | 模块 | 路径 | 源码行数 | 最近深审 | 深审时的提交 | 未结的严重问题 |
 |------|------|---------|---------|-------------|---------------|
-| CPlusPlusSymbols | `Sources/Symbols/CPlusPlusSymbols/` | 3,791 | 2026-12-26 | `03eeee8` | 3 |
+| CPlusPlusSymbols | `Sources/Symbols/CPlusPlusSymbols/` | 3,791 | 2026-12-26 | `03eeee8` | 0 |
 | MachOCodeReferences（冻结） | `Sources/Analysis/MachOCodeReferences/` | 3,542 | 2026-12-26 | `03eeee8` | 1（A7，不修） |
-| MachOKitExtensions | `Sources/Core/MachOKitExtensions/` | 2,838 | 2026-12-26 | `03eeee8` | 4（+1） |
-| MachOSymbols | `Sources/Symbols/MachOSymbols/` | 1,963 | 2026-12-26 | `03eeee8` | 1 |
+| MachOKitExtensions | `Sources/Core/MachOKitExtensions/` | 2,838 | 2026-12-26 | `03eeee8` | 0 |
+| MachOSymbols | `Sources/Symbols/MachOSymbols/` | 1,963 | 2026-12-26 | `03eeee8` | 0 |
 | MachOFixtureSupport | `Sources/TestSupport/MachOFixtureSupport/` | 1,469 | 2026-12-04 | `5282f82` | 0 |
 | MachOReading | `Sources/Reading/MachOReading/` | 1,418 | 2026-12-26 | `03eeee8` | 0 |
-| CPlusPlusDemangling | `Sources/Symbols/CPlusPlusDemangling/`（不含 `ItaniumDemangle/`） | 1,357 | 2026-12-26 | `03eeee8` | 1 |
+| CPlusPlusDemangling | `Sources/Symbols/CPlusPlusDemangling/`（不含 `ItaniumDemangle/`） | 1,357 | 2026-12-26 | `03eeee8` | 0 |
 | MachODependencies | `Sources/Images/MachODependencies/` | 1,189 | 2026-12-26 | `03eeee8` | 0 |
-| MachOAddressResolution | `Sources/Analysis/MachOAddressResolution/` | 767 | 2026-12-26 | `03eeee8` | 1 |
-| MachOCaches | `Sources/Images/MachOCaches/` | 696 | 2026-12-26 | `03eeee8` | 1 |
+| MachOAddressResolution | `Sources/Analysis/MachOAddressResolution/` | 767 | 2026-12-26 | `03eeee8` | 0 |
+| MachOCaches | `Sources/Images/MachOCaches/` | 696 | 2026-12-26 | `03eeee8` | 0 |
 | MachODisassembly（冻结） | `Sources/Analysis/MachODisassembly/` | 605 | 2026-12-26 | `03eeee8` | 1（A7，不修） |
-| MachOPointers | `Sources/Reading/MachOPointers/` | 579 | 2026-12-26 | `03eeee8` | 3 |
+| MachOPointers | `Sources/Reading/MachOPointers/` | 579 | 2026-12-26 | `03eeee8` | 0 |
 | MachOTestingSupport | `Sources/TestSupport/MachOTestingSupport/` | 449 | 2026-12-04 | `5282f82` | 0 |
-| ARM64InstructionDecoding | `Sources/Analysis/ARM64InstructionDecoding/` | 430 | 2026-12-26 | `03eeee8` | 1 |
+| ARM64InstructionDecoding | `Sources/Analysis/ARM64InstructionDecoding/` | 430 | 2026-12-26 | `03eeee8` | 0 |
 | MachOResolving | `Sources/Reading/MachOResolving/` | 292 | 2026-12-26 | `03eeee8` | 0 |
 | MachOBase | `Sources/Umbrellas/MachOBase/` | 10 | 2026-12-04 | `5282f82` | 0 |
 | MachOFoundation | `Sources/Umbrellas/MachOFoundation/` | 7 | 2026-12-04 | `5282f82` | 0 |
