@@ -63,7 +63,7 @@ import MachOKitExtensions
         }
         // A cache image goes by its install name; a standalone file by its
         // path, since a framework's install name (`@rpath/…`) names no file.
-        self.path = file.isLoadedFromDyldCache ? file.imagePath : file.url.path
+        self.path = file.isLoadedFromDyldCache ? file.imagePath : file.filePath
         self.installName = installName
         self.slide = slide
         self.headerAddress = Self.textAddress(of: file)

@@ -122,7 +122,7 @@ extension MachOFile: MachORepresentableWithCache, @unchecked @retroactive Sendab
             // When the outer fileset has no LC_UUID (e.g. stripped or synthetic
             // filesets), qualify `path` with the outer file's path so distinct
             // fileset files on disk never collide in `SharedCache`.
-            let qualifiedPath = filesetUUID == nil ? "\(fileset.url.path)#\(imagePath)" : imagePath
+            let qualifiedPath = filesetUUID == nil ? "\(fileset.filePath)#\(imagePath)" : imagePath
             return .filesetImage(path: qualifiedPath, uuid: uuid, filesetUUID: filesetUUID)
         }
         if let uuid {

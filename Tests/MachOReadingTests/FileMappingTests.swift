@@ -35,7 +35,7 @@ struct FileMappingTests {
     func readersOfOneCacheFileShareOneMapping() throws {
         let cache = try FullDyldCache(url: try #require(Self.hostCacheURL))
         let images = Array(cache.machOFiles())
-        let imagesByFile = Dictionary(grouping: images, by: \.url.path)
+        let imagesByFile = Dictionary(grouping: images, by: \.filePath)
         let (filePath, imagesOfOneFile) = try #require(imagesByFile.first { $0.key != cache.url.path && $0.value.count >= 2 })
         let firstImage = imagesOfOneFile[0]
         let secondImage = imagesOfOneFile[1]
@@ -47,7 +47,7 @@ struct FileMappingTests {
 
         // Another image's read of the first image's header crosses into the
         // first image's file through a sub-cache instance of its own.
-        let otherImage = try #require(images.first { $0.url.path != filePath && $0.url.path != cache.url.path })
+        let otherImage = try #require(images.first { $0.filePath != filePath && $0.filePath != cache.url.path })
         let headerAddress = try #require(cache.imageInfos?.first { $0.path(in: cache) == firstImage.imagePath }?.address)
         let (crossedCache, _) = try #require(otherImage.cacheAndFileOffset(for: headerAddress))
 

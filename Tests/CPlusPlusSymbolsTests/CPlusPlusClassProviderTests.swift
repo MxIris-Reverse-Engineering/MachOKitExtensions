@@ -41,7 +41,10 @@ struct CPlusPlusClassProviderTests {
     private static let driverMetaVirtualTableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4080)
     private static let driverRawHelperVirtualTableAddressPointOffset: Int = Int(dataConstFileOffset + 0x4100)
 
-    private static func makeSyntheticKernelFileset() -> Data {
+    /// - Parameter dataConstAddressShift: How much further from the header than
+    ///   in the file `__DATA_CONST` lies in memory, as it does behind a segment
+    ///   that ends in zero-fill memory.
+    private static func makeSyntheticKernelFileset(dataConstAddressShift: UInt64 = 0) -> Data {
         var bytes = [UInt8](repeating: 0, count: Int(linkEditFileOffset + linkEditFileSize))
 
         func write<Value: FixedWidthInteger>(_ value: Value, at offset: Int) {
@@ -156,7 +159,7 @@ struct CPlusPlusClassProviderTests {
         write(UInt32(26), at: segmentStartsOffset + 0)
         write(UInt16(0x4000), at: segmentStartsOffset + 4)
         write(UInt16(8), at: segmentStartsOffset + 6) // DYLD_CHAINED_PTR_64_KERNEL_CACHE
-        write(dataConstFileOffset, at: segmentStartsOffset + 8)
+        write(dataConstFileOffset + dataConstAddressShift, at: segmentStartsOffset + 8)
         write(UInt32(0), at: segmentStartsOffset + 16)
         write(UInt16(2), at: segmentStartsOffset + 20)
         write(UInt16(0xFFFF), at: segmentStartsOffset + 22)
@@ -182,7 +185,7 @@ struct CPlusPlusClassProviderTests {
         cursor += writeSegment64(
             named: "__DATA_CONST",
             at: cursor,
-            virtualMemoryAddress: dataConstAddress,
+            virtualMemoryAddress: dataConstAddress + dataConstAddressShift,
             virtualMemorySize: dataConstSize,
             fileOffset: dataConstFileOffset,
             fileSize: dataConstSize,
@@ -327,7 +330,7 @@ struct CPlusPlusClassProviderTests {
             textFileOffset: kernelTextFileOffset,
             textExecAddress: kernelTextExecAddress,
             textExecFileOffset: kernelTextExecFileOffset,
-            dataConstSliceAddress: dataConstAddress,
+            dataConstSliceAddress: dataConstAddress + dataConstAddressShift,
             dataConstSliceFileOffset: dataConstFileOffset,
             includeDataSegment: true,
             symbolTableOffset: kernelSymbolTableOffset
@@ -339,7 +342,7 @@ struct CPlusPlusClassProviderTests {
             textFileOffset: driverTextFileOffset,
             textExecAddress: driverTextExecAddress,
             textExecFileOffset: driverTextExecFileOffset,
-            dataConstSliceAddress: dataConstAddress + 0x4000,
+            dataConstSliceAddress: dataConstAddress + dataConstAddressShift + 0x4000,
             dataConstSliceFileOffset: dataConstFileOffset + 0x4000,
             includeDataSegment: false,
             symbolTableOffset: driverSymbolTableOffset
@@ -675,10 +678,11 @@ struct CPlusPlusClassProviderTests {
         #expect(derivedFunctions.map { $0.baseFunction?.isInherited } == [true, false, true, nil])
     }
 
-    @Test func imagePointerSlotsDecodesFilesetChildDataSectionPagesLocally() throws {
+    @Test("A fileset child's data slots are decoded page by page, at their file offsets", arguments: [UInt64(0), 0x10_0000])
+    func imagePointerSlotsDecodesFilesetChildDataSectionPagesLocally(dataConstAddressShift: UInt64) throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ImagePointerSlotsFilesetTests-\(UUID().uuidString)")
-        try Self.makeSyntheticKernelFileset().write(to: url)
+        try Self.makeSyntheticKernelFileset(dataConstAddressShift: dataConstAddressShift).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
 
         let fileset = try MachOFile(url: url)

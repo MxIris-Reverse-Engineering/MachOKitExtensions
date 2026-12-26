@@ -241,7 +241,7 @@ final class BaseClassLocator: Sendable {
 
     private func filesetImageLocator(for file: MachOFile) -> FilesetImageLocator? {
         guard file.isLoadedFromFileset || file.header.fileType == .fileset else { return nil }
-        let filesetPath = (file.fileset ?? file).url.path
+        let filesetPath = (file.fileset ?? file).filePath
         let storedLocator = state.withLock { state in
             state.filesetImageLocatorsByFilesetPath[filesetPath]
         }

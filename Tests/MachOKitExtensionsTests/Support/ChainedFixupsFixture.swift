@@ -39,14 +39,27 @@ enum ChainedFixupsFixture {
         }
     }
 
+    /// The file offsets of the slots `isIncluded` keeps, in order. Worked out
+    /// from the addresses rather than with `ChainedFixupSlotOffsets`, which is
+    /// under test.
+    static func slotOffsets(
+        of machOFile: MachOFile,
+        where isIncluded: (DyldChainedFixupPointer) -> Bool = { _ in true }
+    ) -> [Int] {
+        guard let preferredLoadAddress = machOFile.preferredLoadAddress else { return [] }
+        return fixupPointers(of: machOFile).filter(isIncluded).compactMap { pointer in
+            machOFile.fileOffset(of: preferredLoadAddress + UInt64(pointer.offset)).map { Int($0) }
+        }.sorted()
+    }
+
     /// An even spread of rebase slots.
     static func rebaseOffsets(of machOFile: MachOFile) -> [Int] {
-        evenlySpaced(fixupPointers(of: machOFile).filter { $0.fixupInfo.rebase != nil }.map(\.offset).sorted())
+        evenlySpaced(slotOffsets(of: machOFile) { $0.fixupInfo.rebase != nil })
     }
 
     /// An even spread of bind slots.
     static func bindOffsets(of machOFile: MachOFile) -> [Int] {
-        evenlySpaced(fixupPointers(of: machOFile).filter { $0.fixupInfo.bind != nil }.map(\.offset).sorted())
+        evenlySpaced(slotOffsets(of: machOFile) { $0.fixupInfo.bind != nil })
     }
 
     /// Each slot offset followed by the byte after it, which is never the start

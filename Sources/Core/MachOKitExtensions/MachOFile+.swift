@@ -2,6 +2,15 @@ import Foundation
 @_spi(Support) import MachOKit
 
 extension MachOFile {
+    /// The path of the file on disk or, for one opened from bytes in memory,
+    /// which has no `url`, its `imagePath`: what to call the file by. To read
+    /// the file again, ask `url`.
+    public var filePath: String {
+        url?.path ?? imagePath
+    }
+}
+
+extension MachOFile {
     public func cache(for address: UInt64) -> DyldCache? {
         cacheAndFileOffset(for: address)?.0
     }
